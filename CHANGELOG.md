@@ -5,6 +5,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- `homey/Accu-Uitvoerder.js`: AUTO on a `marstek_venus` is now done by the script itself ("follow the house") in
+  passive mode, because the battery's own `marstek_auto_mode` is accepted but not carried out on some firmware (Venus
+  E 3.0, firmware 148). Per step: house demand = P1 minus what the batteries do, shared over the batteries on AUTO,
+  90% of it when delivering (`FOLLOW_FACTOR`), solar surplus stored, nothing below 100 W (`FOLLOW_MIN_W`), within the
+  reserve (500 W at most within 5% above it), the maximum power and the fuse. `autoMethod: 'native'` per battery keeps
+  the battery's own AUTO. The fallback (no container, no valid plan) follows the house too; without a P1 value the
+  batteries hold at 0 W and a notification is posted.
+- New notification: a battery on AUTO that delivers less than 100 W while the house draws more than 400 W and the
+  battery is more than 5% above its reserve.
+- README FAQ: why AUTO is done by the script, and what helps when a Marstek on firmware 148 stops taking commands.
+
 ## [1.0.2] - 2026-12-10
 
 ### Changed

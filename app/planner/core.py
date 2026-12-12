@@ -38,7 +38,7 @@ from .timeutil import (
 )
 
 # Actions of the protocol (docs/OPDRACHT.md, paragraph 7)
-AUTO = 'AUTO'  # the battery regulates to zero on the meter by itself
+AUTO = 'AUTO'  # the battery follows the house (zero on the meter); how is up to the link, see Accu-Uitvoerder.js
 HOLD = 'VASTHOUDEN'  # do nothing, keep the charge
 CHARGE = 'LADEN'  # charge from the grid
 DISCHARGE = 'ONTLADEN'  # discharge to the grid (command)

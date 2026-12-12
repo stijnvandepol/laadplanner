@@ -34,7 +34,9 @@ dashboard lets the user choose roles; the choice is written into the script that
 ## Errors and fallback
 
 A failed call returns `{"fout": "..."}` with 400, 401, 503 or 500. The link then uses the plan received last (at most
-two hours old) and after that `AUTO` (zero on the meter).
+two hours old) and after that `AUTO`. For a Marstek the link carries out `AUTO` itself by following the house in
+passive mode (the battery's own AUTO is not reliable on all firmware); the planner only assumes that an AUTO battery
+follows the house.
 
 ## Compatibility
 

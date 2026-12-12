@@ -18,7 +18,15 @@
 //   4. Execute : through the driver of each battery.
 //   Trial      : with LIVE = false it does 1 to 3 and reports what it would do, without touching anything.
 //   5. Fallback: container unreachable or an invalid answer -> the plan received last (at most 2 hours old),
-//                after that AUTO (zero on the meter) and a notification.
+//                after that AUTO and a notification.
+//
+// AUTO on a Marstek Venus ("follow the house"): the battery's own AUTO (marstek_auto_mode) is accepted but not
+// carried out over the local API on some firmware (seen on Venus E 3.0, firmware 148: the house drew 1.5-3.9 kW
+// from the grid while the battery stood at 99% and delivered 0 W). So AUTO is done here instead, in passive mode,
+// which does work: every step the script works out what the house needs (P1 minus what the batteries do now),
+// shares it over the batteries on AUTO and sets a fixed power. Set autoMethod: 'native' on a battery in BATTERIES
+// to use the battery's own AUTO again (firmware where it does work). Other drivers keep their own AUTO.
+// Without a P1 value nothing can be followed: the battery holds at 0 W and a notification says so.
 //
 // HomeyScript variables
 //   laadplan          the plan, same shape as before (the Klimaat-Regelaar reads it)
@@ -60,11 +68,21 @@ const COMMAND_SECONDS = 960;         // a passive command lasts 16 minutes
 const TIMEOUT_MS = 8000;
 const CACHE_MAX_MIN = 120;           // how long the plan received last may be used
 
+// AUTO as "follow the house" (see the top of this script)
+const FOLLOW_FACTOR = 0.9;           // deliver this part of the demand: a little under it, so nothing flows back to the grid
+const FOLLOW_MIN_W = 100;            // below this (delivering or storing) the battery stands still at 0 W
+const FOLLOW_NEAR_RESERVE_PCT = 5;   // this close above the reserve ...
+const FOLLOW_NEAR_RESERVE_MAX_W = 500;   // ... it delivers 500 W at most
+const FOLLOW_ALARM_W = 400;          // the house draws more than this and a battery on AUTO delivers < FOLLOW_MIN_W: notify
+const FULL_PCT = 100;                // full: no more solar surplus can be stored
+
 // ---------- drivers: one per kind of battery ----------
 // read(caps) -> measurement; auto(id) -> follow the meter; power(id, w) -> fixed power, + = charging, 0 = hold.
 const DRIVERS = {
+  // autoMethod: 'follow' (default) = AUTO is done by this script in passive mode, 'native' = the battery's own AUTO
   marstek_venus: {
     maxW: 2500,
+    autoMethod: 'follow',
     read: c => ({
       soc: val(c, 'measure_battery'), w: val(c, 'measure_power_ongrid'), noodstroom_w: val(c, 'measure_power_offgrid'),
       temp: val(c, 'measure_temperature'), stil_s: val(c, 'last_message_received'),
@@ -174,6 +192,7 @@ let previous = global.get('laadplan_actie');
 previous = previous && typeof previous === 'object' ? { ...previous } : {};
 for (const b of BATTERIES) {
   b.api = Object.assign({}, DRIVERS[b.driver], b.maxW ? { maxW: b.maxW } : {});
+  b.method = b.autoMethod || b.api.autoMethod || 'native';
   b.caps = await caps(b.id);
   b.now = b.api.read(b.caps);
   b.previous = previous[b.name] || previous[b.id] || null;   // the old Laadplanner script stored by device id
@@ -231,7 +250,7 @@ if (!answer) {
     source = 'terugval AUTO';
     answer = { opdrachten: BATTERIES.map(b => ({ naam: b.name, actie: 'AUTO', vermogen_w: 0, reden: 'geen plan' })), plan: null };
   }
-  if (CONTAINER_URL) report('container niet bereikbaar, ' + (source === 'terugval AUTO' ? "accu's op AUTO" : 'verder met het bewaarde plan'));
+  if (CONTAINER_URL) report('container niet bereikbaar, ' + (source === 'terugval AUTO' ? "accu's op AUTO (volgen het huis)" : 'verder met het bewaarde plan'));
 }
 
 // ---------- 3. check and 4. execute ----------
@@ -242,6 +261,23 @@ const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW |
 const run = live ? (f => f()) : (async () => {});   // trial: no flow cards
 const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
 const done = [];
+const reserveOf = b => Math.max(b.min, HARDWARE_MIN_PCT);
+const requestedAction = b => { const o = answer.opdrachten.find(x => x && x.naam === b.name) || {}; return ACTIONS.includes(o.actie) ? o.actie : 'AUTO'; };
+// a battery with a reserve above the hardware minimum is not discharged below it
+const blockedByReserve = (b, action) => b.min > HARDWARE_MIN_PCT && b.now.soc != null && b.now.soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && demandW > 0));
+
+// follow the house: what the house needs now = the meter minus what the batteries do (+ = charging); + = demand
+const houseW = netW == null ? null : netW - BATTERIES.reduce((sum, b) => sum + (b.now.w || 0), 0);
+const followers = houseW == null ? [] : BATTERIES.filter(b => b.method === 'follow' && requestedAction(b) === 'AUTO' && !blockedByReserve(b, 'AUTO')
+  && (houseW > 0 ? (b.now.soc == null || b.now.soc > reserveOf(b)) : (b.now.soc == null || b.now.soc < FULL_PCT)));
+const followW = {};   // per battery: + = deliver, - = store surplus
+for (const b of followers) {
+  let w = houseW / followers.length * (houseW > 0 ? FOLLOW_FACTOR : 1);
+  if (w > 0 && b.now.soc != null && b.now.soc - reserveOf(b) < FOLLOW_NEAR_RESERVE_PCT) w = Math.min(w, FOLLOW_NEAR_RESERVE_MAX_W);
+  w = Math.max(-b.api.maxW, Math.min(b.api.maxW, w));
+  if (w < 0) w = -Math.min(-w, Math.max(0, Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, b.now.w || 0)) / 50) * 50));
+  followW[b.name] = Math.abs(w) < FOLLOW_MIN_W ? 0 : Math.round(w);
+}
 // every battery on its own: a failure of one does not stop the other
 await Promise.all(BATTERIES.map(async b => {
   try {
@@ -256,8 +292,9 @@ await Promise.all(BATTERIES.map(async b => {
 
     if (silent != null && silent > SILENT_ALARM_S) report(b.name + ' stuurt geen data meer, controleer wifi en de accu-app in Homey');
     else if (b.previous === 'LADEN' && soc != null && soc < 97 && ownPower < 200) report(b.name + ' laadt niet terwijl dat wel de opdracht was');
-    // reserve: a battery with a minimum above the hardware minimum is not discharged below it
-    if (b.min > HARDWARE_MIN_PCT && soc != null && soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && demandW > 0))) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
+    else if (b.previous === 'AUTO' && houseW != null && houseW > FOLLOW_ALARM_W && soc != null && soc - reserveOf(b) > FOLLOW_NEAR_RESERVE_PCT && -ownPower < FOLLOW_MIN_W) report(b.name + ' levert niet aan het huis terwijl dat wel de opdracht was');
+    if (blockedByReserve(b, action)) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
+    if (action === 'AUTO' && b.method === 'follow' && houseW == null) { action = 'VASTHOUDEN'; note = ' (meter onbekend)'; report(b.name + ': geen meterwaarde, accu vastgehouden op 0 W'); }
     if (action === 'LADEN') {
       // fuse: the highest phase current decides how much more may be drawn
       const room = Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, ownPower)) / 50) * 50;
@@ -270,6 +307,11 @@ await Promise.all(BATTERIES.map(async b => {
     if (action === 'LADEN') await run(() => b.api.power(b.id, power, b));
     else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power), b));
     else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0, b));
+    else if (b.method === 'follow') {   // a fixed power every step: it follows the house, so it has to be renewed
+      const w = followW[b.name] || 0;
+      await run(() => b.api.power(b.id, w ? -w : 0, b));
+      note = ' volgt het huis ' + w + ' W';
+    }
     else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await run(() => b.api.auto(b.id, b));   // repeat AUTO every hour
 
     previous[b.name] = action;

@@ -40,7 +40,7 @@ const tests = {
   },
   async 'executes the commands'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 passive_mode 720']);
     assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'AUTO' });
     assert.strictEqual(r.store.laadplan.regels.length, 2);
     assert.strictEqual(r.store.laadplan.actie, 'LADEN');
@@ -50,7 +50,7 @@ const tests = {
     const old = { ...preheat, tot: '2026-12-09T09:30:00Z' };
     let r = await runLink({ devices: devices(), fetch: ok({ ...normal, adviezen: [preheat, old, null, 'x'] }), nowMs: NOW });
     assert.deepStrictEqual(r.store.laadplan_adviezen, [preheat]);
-    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 auto_mode'], 'advice never changes the commands');
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 passive_mode 720'], 'advice never changes the commands');
     r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { laadplan_adviezen: [preheat] } });
     assert.deepStrictEqual(r.store.laadplan_adviezen, [], 'no container: no advice left behind');
   },
@@ -108,11 +108,11 @@ const tests = {
   },
   async 'unknown action becomes AUTO, power is capped'() {
     const r = await runLink({ devices: devices(), fetch: ok(answer([command('accu-1', 'BOEM', 99999), command('accu-2', 'LADEN', 99999)])), nowMs: NOW });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 passive_mode -2500']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 720', 'venus2 passive_mode -2500']);
   },
   async 'AUTO is not repeated within the hour'() {
     const r = await runLink({ devices: devices(), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'AUTO', [V2]: 'LADEN' } } });
-    assert.deepStrictEqual(cardsOf(r), ['venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 360', 'venus2 passive_mode 360'], 'following the house is renewed every step');
     assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'AUTO', 'accu-2': 'AUTO' });
   },
   async 'container down: uses the stored plan'() {
@@ -121,29 +121,29 @@ const tests = {
     assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
     assert.ok(notices(r)[0].includes('verder met het bewaarde plan'));
   },
-  async 'container down and the stored plan too old: AUTO'() {
+  async 'container down and the stored plan too old: the batteries follow the house'() {
     const cache = { t: NOW - 3 * 3600000, antwoord: answer([], { plan: [[QUARTER, 'LADEN', 0, 45, 0.3, 600, 0]] }) };
     const r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { uitvoerder_cache: cache } });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 360', 'venus2 passive_mode 360']);
     assert.ok(notices(r)[0].includes("accu's op AUTO"));
   },
   async 'error code, wrong version or expired commands: falls back'() {
     const expired = answer([{ ...command('accu-1', 'LADEN', 2500), geldig_tot: '2026-12-09T09:00:00Z' }]);
     for (const fetch of [async () => ({ ok: false, status: 503 }), ok({ ...normal, v: 2 }), ok({ hallo: 1 }), ok(expired)]) {
       const r = await runLink({ devices: devices(), fetch, nowMs: NOW });
-      assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+      assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 360', 'venus2 passive_mode 360']);
       assert.strictEqual(r.store.uitvoerder_cache, undefined);
     }
   },
-  async 'no container configured: AUTO without a notification'() {
+  async 'no container configured: the batteries follow the house without a notification'() {
     const r = await runLink({ url: '', devices: devices(), fetch: down, nowMs: NOW });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 360', 'venus2 passive_mode 360']);
     assert.deepStrictEqual(notices(r), []);
     assert.strictEqual(r.request, null);
   },
   async 'one battery failing does not stop the other'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, failing: [V1] });
-    assert.deepStrictEqual(cardsOf(r), ['venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus2 passive_mode 720']);
     assert.ok(r.summary.includes('accu-1 MISLUKT') && r.summary.includes('accu-2 AUTO'));
     assert.ok(notices(r).some(t => t.includes('accu-1 aansturen mislukt')));
   },
@@ -176,15 +176,75 @@ const tests = {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
     assert.ok(source.includes('const LIVE = false;') && source.includes("const CONTAINER_URL = '';"));
   },
-  async 'a battery at the hardware minimum stays on AUTO, like the old script'() {
+  async 'a battery at the hardware minimum does not deliver, the other one takes the demand'() {
     const r = await runLink({ devices: devices({ soc: [50, 12] }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 720', 'venus2 passive_mode 0']);
   },
-  async 'reserve follows the expected demand of the plan, not the meter of this second'() {
+  async 'following the house decides by the meter, the plan only blocks a reserve when it expects demand'() {
     const surplus = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
-    surplus.plan[0][5] = -300;   // the plan expects a surplus this quarter
+    surplus.plan[0][5] = -300;   // the plan expects a surplus this quarter: no reserve hold ...
     const r = await runLink({ devices: devices({ soc: [30, 50], net: 800 }), fetch: ok(surplus), nowMs: NOW });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 720'], '... but the meter asks for delivery and venus1 is at its reserve');
+  },
+  // ----- AUTO as "follow the house" on a Marstek (the battery's own AUTO does not work on firmware 148)
+  async 'follow the house: 3 kW demand over 2 batteries, 90% of it, and over 1 battery capped at its maximum'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    let r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(both), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 1350', 'venus2 passive_mode 1350']);
+    assert.ok(!cardsOf(r).some(c => c.includes('auto_mode')), 'the battery\'s own AUTO is not used');
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'AUTO', 'accu-2': 'AUTO' });
+    const one = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30 }]";
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries: one });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 2500']);
+    r = await runLink({ devices: devices({ net: 1000 }), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries: one });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 900']);
+  },
+  async 'follow the house: the demand is the meter minus what the batteries are doing now'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    const r = await runLink({ devices: devices({ net: 3000, w: [-1000, 0] }), fetch: ok(both), nowMs: NOW });   // venus1 already delivers 1000 W
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 1800', 'venus2 passive_mode 1800']);
+  },
+  async 'follow the house: a small demand stays at 0 W'() {
+    const r = await runLink({ devices: devices({ net: 150 }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);   // 2 x 67 W is under 100 W
+  },
+  async 'follow the house: a battery at its reserve stays out, close above it delivers 500 W at most'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    let r = await runLink({ devices: devices({ soc: [30, 50], net: 3000 }), fetch: ok(both), nowMs: NOW });   // venus1 reserve is 30
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 2500']);
+    r = await runLink({ devices: devices({ soc: [33, 50], net: 3000 }), fetch: ok(both), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 500', 'venus2 passive_mode 1350']);
+  },
+  async 'follow the house: solar surplus is stored, a full battery stays out, the fuse limits it'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    let r = await runLink({ devices: devices({ net: -1000 }), fetch: ok(both), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -500', 'venus2 passive_mode -500']);
+    r = await runLink({ devices: devices({ soc: [100, 50], net: -1000 }), fetch: ok(both), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode -1000']);
+    r = await runLink({ devices: devices({ net: -1000, amps: [24, 5, 5] }), fetch: ok(both), nowMs: NOW });   // 24 A is above the fuse limit of 22.5 A
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
+  },
+  async 'follow the house: without a meter value the batteries hold at 0 W and it is reported'() {
+    const r = await runLink({ devices: devices({ net: null }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
+    assert.ok(notices(r).some(t => t.includes('geen meterwaarde')));
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'VASTHOUDEN', 'accu-2': 'VASTHOUDEN' });
+  },
+  async 'autoMethod native keeps the battery\'s own AUTO'() {
+    const batteries = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30, autoMethod: 'native' }, { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 }]";
+    const r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 passive_mode 2500']);
+  },
+  async 'warns when a battery on AUTO does not deliver to a house that draws power'() {
+    const store = { laadplan_actie: { 'accu-1': 'AUTO' } };
+    let r = await runLink({ devices: devices({ net: 800 }), fetch: ok(normal), nowMs: NOW, store: { ...store } });
+    assert.ok(notices(r).some(t => t.includes('accu-1 levert niet aan het huis terwijl dat wel de opdracht was')));
+    r = await runLink({ devices: devices({ net: 800, w: [-600, 0] }), fetch: ok(normal), nowMs: NOW, store: { ...store } });   // delivering 600 W
+    assert.ok(!notices(r).some(t => t.includes('levert niet')));
+    r = await runLink({ devices: devices({ net: 300 }), fetch: ok(normal), nowMs: NOW, store: { ...store } });   // the house draws less than 400 W
+    assert.ok(!notices(r).some(t => t.includes('levert niet')));
+    r = await runLink({ devices: devices({ soc: [33, 50], net: 800 }), fetch: ok(normal), nowMs: NOW, store: { ...store } });   // less than 5% above the reserve
+    assert.ok(!notices(r).some(t => t.includes('levert niet')));
   },
   async 'warns when a battery did not charge as commanded'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
