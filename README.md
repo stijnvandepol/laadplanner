@@ -221,7 +221,22 @@ as a trial for a few weeks and judge from that.
 nothing, and read the output before you switch. You use this at your own risk; see the licence.
 
 **What if the container is down?** The script uses the plan it received last (at most two hours old), then puts the
-batteries on AUTO (zero on the meter) and posts a notification.
+batteries on AUTO (they follow the house, see below) and posts a notification.
+
+**AUTO on a Marstek: why does the script follow the house itself?** On some firmware the battery accepts its own
+`marstek_auto_mode` over the local API but does not carry it out (seen on a Venus E 3.0 with firmware 148: the house
+drew 1.5 to 3.9 kW from the grid while the battery stood at 99% and delivered 0 W, for hours). The passive mode does
+work. So for `marstek_venus` the script does AUTO itself ("follow the house"): every step it takes the demand of the
+house (P1 minus what the batteries are doing), shares it over the batteries on AUTO, delivers 90% of it (so nothing
+flows back to the grid), stores a solar surplus, stays within the reserve and the fuse and sets that as a fixed
+power. The factor and the 100 W threshold are at the top of the script (`FOLLOW_FACTOR`, `FOLLOW_MIN_W`). With
+firmware where the battery's own AUTO does work, set `autoMethod: 'native'` on that battery in `BATTERIES`. Without
+a P1 value nothing can be followed: the batteries hold at 0 W and you get a notification. The script also warns when
+a battery on AUTO does not deliver while the house draws more than 400 W.
+
+**A Marstek stops taking commands (firmware 148).** The values still come in but commands are ignored. Setting the
+polling interval of the Marstek app in Homey to 240 seconds helps, and restarting that app in Homey fixes a stuck
+UDP connection.
 
 **Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
 network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
