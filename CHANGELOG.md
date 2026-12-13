@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-13
+
 ### Changed
 - `homey/Accu-Uitvoerder.js`: AUTO on a `marstek_venus` is now done by the script itself ("follow the house") in
   passive mode, because the battery's own `marstek_auto_mode` is accepted but not carried out on some firmware (Venus

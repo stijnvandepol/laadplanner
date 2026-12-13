@@ -1,7 +1,7 @@
 # Tooling only: the application itself uses nothing but the Python standard library.
 [project]
 name = "laadplanner"
-version = "1.0.2"
+version = "1.0.3"
 description = "Self-hosted charge planner and dashboard for home batteries, with Homey as the link to the devices"
 readme = "README.md"
 license = "MIT"
