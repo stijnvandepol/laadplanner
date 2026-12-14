@@ -92,6 +92,12 @@ class Driver:
         """Settings the dashboard asks for: [{key, label, kind, default, required}]."""
         return []
 
+    @classmethod
+    def validate(cls, settings: dict) -> None:
+        """Check settings at save time (no network access); raises DriverError with a readable message.
+        The default builds the driver, so the constructor's checks are the single source of truth."""
+        cls(settings)
+
     def read(self) -> dict:
         raise NotImplementedError
 

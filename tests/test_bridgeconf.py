@@ -36,6 +36,15 @@ CONFIG = {
 }
 
 
+class QuickServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):  # HTTPServer.server_bind calls socket.getfqdn(), which can take seconds
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()[:2]
+        self.server_name, self.server_port = self.server_address
+
+
 class WithPassword(drivers.Driver):
     ROLE = 'battery'
 
@@ -79,6 +88,60 @@ class Unit(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(bridgeconf.Invalid):
                 bridgeconf.clean(payload, ['accu-1'] if 'accus' in payload else NAMES)
 
+    def test_driver_specific_settings_are_validated(self):
+        generic = {'role': 'solar', 'read_url': 'http://192.0.2.20/p', 'json_paths': '{"w": "power"}'}
+        bad = [
+            {'read_url': 'ftp://192.0.2.20/p'},
+            {'read_url': 'file:///etc/passwd'},
+            {'write_url': 'ftp://192.0.2.20/w'},
+            {'json_paths': '{"soc": "x"}'},  # a battery name for a solar role
+            {'json_paths': '[1]'},
+            {'json_paths': 'geen json'},
+            {'role': 'iets'},
+        ]
+        for change in bad:
+            with self.subTest(change=change), self.assertRaises(bridgeconf.Invalid) as ctx:
+                bridgeconf.clean({'zon': [{'driver': 'generic_http', 'settings': {**generic, **change}}]}, NAMES)
+            self.assertTrue(str(ctx.exception).startswith('Zon 1:'))
+        with self.assertRaises(bridgeconf.Invalid):
+            batt = {'read_url': 'http://h/p', 'json_paths': '{"w": "p"}', 'write_method': 'DELETE'}
+            bridgeconf.clean({'accus': [{'naam': 'accu-1', 'driver': 'generic_http', 'settings': batt}]}, NAMES)
+        for host in ('a/b', 'a b', 'x@y', 'h?q'):
+            with self.subTest(host=host):
+                with self.assertRaises(bridgeconf.Invalid):
+                    bridgeconf.clean({'meter': {'driver': 'homewizard_p1', 'settings': {'host': host}}}, NAMES)
+                with self.assertRaises(bridgeconf.Invalid):
+                    bridgeconf.clean(
+                        {'accus': [{'naam': 'accu-1', 'driver': 'marstek_udp', 'settings': {'host': host}}]}, NAMES
+                    )
+        for port in (70000, -5, 'abc'):
+            with self.subTest(port=port), self.assertRaises(bridgeconf.Invalid):
+                bridgeconf.clean(
+                    {'accus': [{'naam': 'accu-1', 'driver': 'marstek_udp', 'settings': {'host': 'h', 'port': port}}]},
+                    NAMES,
+                )
+
+    def test_masked_value_without_stored_secret_is_refused(self):
+        new = {'accus': [{'naam': 'accu-1', 'driver': 'with_password', 'settings': {'host': 'h', 'secret': '***'}}]}
+        old = {'accus': [{'naam': 'accu-1', 'driver': 'marstek_udp', 'settings': {'host': 'h', 'secret': 'pw'}}]}
+        with unittest.mock.patch.dict(drivers.REGISTRY, {'with_password': WithPassword}):
+            with self.assertRaises(bridgeconf.Invalid):
+                bridgeconf.restore_masked(new, None)  # new slot
+            with self.assertRaises(bridgeconf.Invalid):
+                bridgeconf.restore_masked(new, old)  # same key, but the driver changed
+            with self.assertRaises(bridgeconf.Invalid):
+                bridgeconf.restore_masked(
+                    new, {'accus': [{**old['accus'][0], 'driver': 'with_password', 'settings': {'host': 'h'}}]}
+                )  # key never stored
+
+    def test_unknown_stored_driver_is_fully_masked(self):
+        stored = {
+            'meter': None,
+            'zon': [],
+            'accus': [{'naam': 'accu-1', 'driver': 'verdwenen', 'settings': {'a': 'x'}}],
+        }
+        self.assertEqual(bridgeconf.settings_for_dashboard(stored)['accus'][0]['settings'], {'a': '***'})
+
     def test_no_native_method_field(self):
         out = bridgeconf.clean({**CONFIG, 'methode': 'native'}, NAMES)
         self.assertNotIn('methode', out)
@@ -101,8 +164,8 @@ class Http(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         storage.init_db()
-        cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.httpd = QuickServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -172,6 +235,34 @@ class Http(unittest.TestCase):
                 self.assertEqual(status, 400, answer)
                 self.assertIn('fout', answer)
         self.assertIsNone(self.call('GET', '/api/v1/bridge', token=True)[1]['config'])
+
+    def test_auth_edges(self):
+        con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
+        try:
+            with unittest.mock.patch.object(conf, 'TOKEN', ''):
+                con.request('GET', '/api/v1/bridge', headers={'Authorization': 'Bearer '})
+                self.assertEqual(con.getresponse().status, 401)  # an empty token never matches an empty bearer
+        finally:
+            con.close()
+        with unittest.mock.patch.object(conf, 'WACHTWOORD', ''):
+            self.assertEqual(self.call('POST', '/api/v1/bridge', CONFIG, dashboard=True)[0], 403)
+
+    def test_oversized_body_is_refused(self):
+        headers = {
+            'Authorization': 'Basic ' + base64.b64encode(b'x:geheim').decode(),
+            'X-Laadplanner': '1',
+            'Content-Length': str(conf.MAX_BODY + 1),  # declared only: the server refuses before reading
+        }
+        with unittest.mock.patch.object(conf, 'WACHTWOORD', 'geheim'):
+            con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
+            try:
+                con.putrequest('POST', '/api/v1/bridge')
+                for k, v in headers.items():
+                    con.putheader(k, v)
+                con.endheaders()
+                self.assertEqual(con.getresponse().status, 413)
+            finally:
+                con.close()
 
     def test_password_roundtrip_through_the_dashboard(self):
         payload = {'accus': [{'naam': 'accu-1', 'driver': 'with_password', 'settings': {'host': 'h', 'secret': 'pw'}}]}

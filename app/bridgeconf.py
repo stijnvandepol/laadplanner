@@ -10,7 +10,7 @@ import math
 import re
 from typing import Any
 
-from bridge.drivers import MAX_WATT, REGISTRY
+from bridge.drivers import MAX_WATT, REGISTRY, DriverError
 
 MASK = '***'
 MAX_ITEMS = 8
@@ -65,6 +65,10 @@ def _driver(item: Any, slot: str, where: str) -> tuple[str, dict]:
     role = values.get('role') or REGISTRY[name].ROLE
     if role != SLOT_ROLE[slot]:
         raise Invalid(f'{where}: driver {name} is geen {SLOT_ROLE[slot]}-driver (rol {role})')
+    try:
+        REGISTRY[name].validate(values)
+    except DriverError as e:
+        raise Invalid(f'{where}: {e}') from e
     return name, values
 
 
@@ -128,7 +132,9 @@ def settings_for_dashboard(config: dict | None) -> dict | None:
         return config
 
     def mask(item):
-        secret = _secret_keys(item['driver']) if item['driver'] in REGISTRY else set()
+        if item['driver'] not in REGISTRY:   # unknown driver: we cannot tell what is secret, so hide everything
+            return {**item, 'settings': {k: MASK for k in item['settings']}}
+        secret = _secret_keys(item['driver'])
         return {**item, 'settings': {k: (MASK if k in secret else v) for k, v in item['settings'].items()}}
 
     return {
@@ -140,27 +146,33 @@ def settings_for_dashboard(config: dict | None) -> dict | None:
 
 def restore_masked(payload: dict, stored: dict | None) -> dict:
     """The form payload with '***' put back to the stored value of the same slot and key, so the dashboard can
-    save without having to know the passwords."""
+    save without having to know the passwords. A '***' without a stored value for that slot, key and driver is
+    refused: it must never be saved as a real password."""
     stored = stored or {}
 
     def old(slot: str, item: dict) -> dict:
         if slot == 'meter':
-            return (stored.get('meter') or {}).get('settings', {})
-        for s in stored.get(slot, []):
-            if s.get('naam') == item.get('naam'):
-                return s.get('settings', {})
+            candidates = [stored.get('meter') or {}]
+        else:
+            candidates = [s for s in stored.get(slot, []) if s.get('naam') == item.get('naam')]
+        for c in candidates:
+            if c.get('driver') == item.get('driver'):   # a changed driver does not inherit the old secrets
+                return c.get('settings', {})
         return {}
 
     def fix(slot: str, item: Any):
         if not isinstance(item, dict) or not isinstance(item.get('settings'), dict):
             return item
         before = old(slot, item)
-        return {
-            **item,
-            'settings': {
-                k: (before[k] if v == MASK and k in before else v) for k, v in item['settings'].items()
-            },
-        }
+        values = {}
+        for k, v in item['settings'].items():
+            if v == MASK:
+                if k not in before:
+                    who = item.get('naam') or 'Meter'
+                    raise Invalid(f'{who}: vul {k} opnieuw in (er is nog geen waarde opgeslagen)')
+                v = before[k]
+            values[k] = v
+        return {**item, 'settings': values}
 
     out = dict(payload)
     if payload.get('meter') is not None:

@@ -43,8 +43,8 @@ class MarstekUdp(Driver):
     def __init__(self, settings: dict):
         super().__init__(settings)
         self.host = str(self.settings.get('host') or '').strip()
-        if not self.host:
-            raise DriverError('marstek_udp needs a host')
+        if not self.host or any(c in self.host for c in '/?#@') or any(c.isspace() for c in self.host):
+            raise DriverError('marstek_udp needs a host (address or name, no path)')
         try:
             self.port = int(self.settings.get('port') or 30000)
             self.local_port = int(self.settings.get('local_port') or 0)
