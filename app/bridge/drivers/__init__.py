@@ -34,6 +34,7 @@ class DriverError(Exception):
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        fp.close()
         raise DriverError(f'device answered with a redirect to {newurl}; redirects are not followed')
 
 
