@@ -473,5 +473,11 @@
   "overzicht.voorspelling_leeg": "No complete days yet to compare the forecast with.",
   "overzicht.voorspelling_uitleg": "Over the complete days of the last 30 days: how far the daily forecast was from the measurement.",
   "overzicht.cijfers_sub": "last 7 and 30 days, only complete days count",
-  "overzicht.verouderd": "Out of date: refreshing failed. What is shown below is from {tijd}."
+  "overzicht.verouderd": "Out of date: refreshing failed. What is shown below is from {tijd}.",
+  "status.meer_open": "{n} more items are in the list below.",
+  "status.uitleg_kop": "How does it work?",
+  "status.uitleg.ok": "All checks pass and recent measurements are coming in. You do not need to do anything.",
+  "status.uitleg.waarschuwing": "Something needs attention, but charging and discharging carry on. Each item below says what you can do.",
+  "status.uitleg.fout": "Something is not working, such as the container or the measurements. The link then falls back on its stored plan or on automatic. Fix the red items below.",
+  "status.uitleg.wacht": "Nothing has come in yet, for example after a new installation. Finish the setup in the Start tab."
 }

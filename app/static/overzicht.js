@@ -269,5 +269,22 @@
     if (document.visibilityState === 'visible' && tab && !tab.hidden && Date.now() - bijgewerkt > 60000) laad().catch(() => {});
   });
 
-  window.Overzicht = { laad, soort, accuRegel, gezondStaat };
+  // the verdict banner at the top of the Status tab: same four states and wording as the health card above
+  function statusBanner(d) {
+    const g = (d && d.gezondheid) || {}, eerste = g.eerste;
+    const { staat, opzetten } = gezondStaat(d);
+    const punt = el('span', { className: 'ov-punt', 'aria-hidden': 'true' });
+    punt.style.background = GEZOND[staat];
+    const banner = el('div', { className: 'status-banner status-' + staat, role: 'status' },
+      el('p', { className: 'ov-gezond' }, punt, el('span', { textContent: t('overzicht.staat.' + staat) })));
+    if (opzetten) {
+      banner.append(el('p', { className: 'tekst', textContent: t('overzicht.opzetten') }));
+    } else if (eerste) {
+      const meer = g.aantal_open > 1 ? ' ' + t('status.meer_open', { n: g.aantal_open - 1 }) : '';
+      banner.append(el('p', { className: 'tekst', textContent: t('overzicht.open.' + eerste.id) + meer }));
+    }
+    return banner;
+  }
+
+  window.Overzicht = { laad, soort, accuRegel, gezondStaat, statusBanner };
 })();

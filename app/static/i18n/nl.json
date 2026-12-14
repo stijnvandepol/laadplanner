@@ -473,5 +473,11 @@
   "overzicht.voorspelling_leeg": "Nog geen volledige dagen om de voorspelling mee te vergelijken.",
   "overzicht.voorspelling_uitleg": "Over de volledige dagen van de laatste 30 dagen: hoeveel de voorspelling per dag afweek van de meting.",
   "overzicht.cijfers_sub": "laatste 7 en 30 dagen, alleen volledige dagen tellen mee",
-  "overzicht.verouderd": "Verouderd: bijwerken lukte niet. Wat hieronder staat, is van {tijd}."
+  "overzicht.verouderd": "Verouderd: bijwerken lukte niet. Wat hieronder staat, is van {tijd}.",
+  "status.meer_open": "Nog {n} andere punten staan hieronder in de lijst.",
+  "status.uitleg_kop": "Hoe werkt het?",
+  "status.uitleg.ok": "Alle controles zijn in orde en er komen recente metingen binnen. Je hoeft niets te doen.",
+  "status.uitleg.waarschuwing": "Er is iets dat aandacht vraagt, maar het laden en ontladen loopt door. Bij elk punt hieronder staat wat je kunt doen.",
+  "status.uitleg.fout": "Iets werkt niet, bijvoorbeeld de container of de metingen. De koppeling valt dan terug op het bewaarde plan of op automatisch. Los de rode punten hieronder op.",
+  "status.uitleg.wacht": "Er is nog niets binnengekomen, bijvoorbeeld na een nieuwe installatie. Rond de installatie af in het tabblad Start."
 }

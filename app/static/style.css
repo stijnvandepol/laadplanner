@@ -240,3 +240,8 @@ a.knop { text-decoration: none; display: inline-block; }
 }
 :where(.viz-root) a:focus-visible, :where(.viz-root) button:focus-visible, :where(.viz-root) select:focus-visible,
 :where(.viz-root) [tabindex]:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.status-oordeel { margin-bottom: 14px; }
+.status-oordeel:empty { display: none; }
+.status-uitleg summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
+.status-uitleg dt { font-weight: 600; margin-top: 8px; }
+.status-uitleg dd { margin: 2px 0 0; color: var(--inkt-2); max-width: 60ch; }

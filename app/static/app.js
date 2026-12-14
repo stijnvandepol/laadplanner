@@ -352,7 +352,10 @@
   const ICOON = { ok: '✓', waarschuwing: '!', fout: '✕', wacht: '…' };
   const KLEUR = { ok: 'var(--goed)', waarschuwing: 'var(--waarschuwing)', fout: 'var(--kritiek)', wacht: 'var(--neutraal)' };
   async function laadControles() {
-    const lijst = (await haal('/api/status')).controles;
+    // the verdict comes from the same data as the Overzicht health card; the list below stays the detail
+    const [data, ov] = await Promise.all([haal('/api/status'), haal('/api/overzicht').catch(() => null)]);
+    $('status-oordeel').replaceChildren(...(ov ? [window.Overzicht.statusBanner(ov)] : []));
+    const lijst = data.controles;
     const open = lijst.filter(c => c.staat === 'waarschuwing' || c.staat === 'fout').length;
     $('status-sub').textContent = open ? t('status.sub', { aantal: open }) : t('status.alles_goed');
     $('controles').replaceChildren(...lijst.map(c => {

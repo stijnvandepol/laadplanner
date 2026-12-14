@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="app.titel">Thuisaccu's</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='11' height='8' rx='1.5' fill='%23257de0'/%3E%3Crect x='13' y='6.5' width='1.5' height='3' rx='.5' fill='%23257de0'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Laadplanner">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -158,10 +165,20 @@
 
     <!-- STATUS -->
     <section id="tab-status" class="tab" role="tabpanel" hidden>
+      <div id="status-oordeel" class="kaart status-oordeel"></div>
       <div class="kaart">
         <div class="kaart-kop"><h2 data-i18n="status.kop">Controlelijst</h2><span class="kaart-sub" id="status-sub"></span></div>
         <ul class="controles" id="controles"></ul>
       </div>
+      <details class="kaart status-uitleg">
+        <summary data-i18n="status.uitleg_kop">Hoe werkt het?</summary>
+        <dl>
+          <dt data-i18n="overzicht.staat.ok">Alles werkt</dt><dd data-i18n="status.uitleg.ok">x</dd>
+          <dt data-i18n="overzicht.staat.waarschuwing">Let op</dt><dd data-i18n="status.uitleg.waarschuwing">x</dd>
+          <dt data-i18n="overzicht.staat.fout">Storing</dt><dd data-i18n="status.uitleg.fout">x</dd>
+          <dt data-i18n="overzicht.staat.wacht">Wachten op gegevens</dt><dd data-i18n="status.uitleg.wacht">x</dd>
+        </dl>
+      </details>
       <div class="tegels tegels-breed" id="tegels-model"></div>
       <div class="kaart">
         <div class="kaart-kop"><h2 data-i18n="schaduw.kop">Schaduwmodus</h2><span class="kaart-sub" data-i18n="schaduw.sub">de container plant zelf mee; hier staat hoe vaak hij hetzelfde besluit als de Homey-planner</span></div>
@@ -218,5 +235,11 @@
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 </div>
 <script src="i18n.js"></script>
+<script>
+  // service workers only work on https or localhost; over plain http on the LAN this is a normal page
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* the page works without it */ });
+  }
+</script>
 </body>
 </html>
