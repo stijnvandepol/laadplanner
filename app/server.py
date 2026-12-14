@@ -24,6 +24,7 @@ from api import (
     api_koppeling,
     api_model,
     api_nu,
+    api_overzicht,
     api_schaduw,
     api_status_lijst,
     api_week,
@@ -129,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == '/api/nu':
                 return self.stuur(200, api_nu())
+            if u.path == '/api/overzicht':
+                return self.stuur(200, api_overzicht())
             if u.path == '/api/dag':
                 return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
