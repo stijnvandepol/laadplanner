@@ -14,6 +14,8 @@ real hardware yet.
 from __future__ import annotations
 
 import math
+import re
+import urllib.parse
 import urllib.request
 
 TIMEOUT_S = 5.0
@@ -21,6 +23,7 @@ TIMEOUT_S = 5.0
 ROLES = ('meter', 'solar', 'battery')
 
 # Keys a read() result always carries for a role (unknown -> None).
+PHASE_KEYS = ('phase_l1_a', 'phase_l2_a', 'phase_l3_a')  # a meter may name its phases one by one (generic_http)
 READ_KEYS = {
     'meter': ('net_w', 'phases_a', 'import_kwh', 'export_kwh'),
     'solar': ('w',),
@@ -32,10 +35,28 @@ class DriverError(Exception):
     """A device could not be read or commanded; the message is human readable."""
 
 
+_URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://[^\s\'"<>]+')
+
+
+def _scrub_url(match: re.Match) -> str:
+    url = match.group(0)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return '<url>'
+    host = parts.netloc.rpartition('@')[2]  # drop user info (user:password@)
+    return f'{parts.scheme}://{host}{parts.path}'  # no query string or fragment (tokens)
+
+
+def scrub(text: str) -> str:
+    """The text with every URL cut to scheme://host[:port]/path, so no password or token reaches a log or report."""
+    return _URL.sub(_scrub_url, str(text))
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         fp.close()
-        raise DriverError(f'device answered with a redirect to {newurl}; redirects are not followed')
+        raise DriverError(f'device answered with a redirect to {scrub(newurl)}; redirects are not followed')
 
 
 # One opener for all LAN devices: never follows redirects (no hops to other hosts or schemes)

@@ -205,6 +205,20 @@ class GenericHttpTest(unittest.TestCase):
         with self.assertRaises(DriverError):
             make('generic_http', self.settings(write_url=None)).set_power(0)
 
+    def test_meter_phases_one_by_one(self):
+        self.fake.routes['/meter'] = {'p': 900, 'l1': 3.5, 'l3': 'x'}
+        paths = {'net_w': 'p', 'phase_l1_a': 'l1', 'phase_l2_a': 'nope', 'phase_l3_a': 'l3'}
+        meter = make('generic_http', {'role': 'meter', 'read_url': self.fake.url + '/meter', 'json_paths': paths})
+        r = meter.read()
+        self.assertEqual((r['net_w'], r['phases_a']), (900, [3.5, None, None]))
+        self.assertNotIn('phase_l1_a', r)
+        plain = make(
+            'generic_http', {'role': 'meter', 'read_url': self.fake.url + '/meter', 'json_paths': {'net_w': 'p'}}
+        )
+        self.assertIsNone(plain.read()['phases_a'])
+        with self.assertRaises(DriverError):  # phase keys are for a meter only
+            make('generic_http', self.settings(json_paths={'phase_l1_a': 'l1'}))
+
 
 class MarstekTest(unittest.TestCase):
     def driver(self, fake):
@@ -273,6 +287,16 @@ class HardeningTest(unittest.TestCase):
             with self.assertRaises(DriverError):
                 d.read()
         self.assertEqual(other.requests, [])
+        fake.routes['/secret'] = (
+            302,
+            {'Location': 'http://u:p@192.0.2.9/x?token=SECRET#f', 'Content-Length': '0'},
+            b'',
+        )
+        with self.assertRaises(DriverError) as ctx:
+            make('generic_http', {'read_url': fake.url + '/secret', 'json_paths': {'soc': 'soc'}}).read()
+        self.assertIn('http://192.0.2.9/x', str(ctx.exception))
+        self.assertNotIn('SECRET', str(ctx.exception))
+        self.assertNotIn('u:p@', str(ctx.exception))
         p1 = make('homewizard_p1', {'host': fake.url[len('http://') :]})
         fake.routes['/api/v1/data'] = (302, {'Location': other.url + '/', 'Content-Length': '0'}, b'')
         with self.assertRaises(DriverError):
@@ -334,6 +358,13 @@ class HardeningTest(unittest.TestCase):
         for host in ('a/b', 'a?x', 'a#x', 'u@h', 'a b', ''):
             with self.assertRaises(DriverError):
                 make('homewizard_p1', {'host': host})
+
+
+class ScrubTest(unittest.TestCase):
+    def test_scrub(self):
+        text = "GET http://u:p@10.0.0.5:8080/x?token=SECRET#frag failed; also 'https://h/a?k=v' and plain words"
+        self.assertEqual(drivers.scrub(text), "GET http://10.0.0.5:8080/x failed; also 'https://h/a' and plain words")
+        self.assertEqual(drivers.scrub('no url here'), 'no url here')
 
 
 class MarstekHardeningTest(unittest.TestCase):

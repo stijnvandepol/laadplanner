@@ -122,6 +122,7 @@ def _where(url: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    old_level = log.level
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     try:
@@ -157,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     finally:
         log.removeHandler(handler)
+        log.setLevel(old_level)
 
 
 if __name__ == '__main__':

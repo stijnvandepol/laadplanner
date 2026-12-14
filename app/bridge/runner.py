@@ -6,8 +6,14 @@ against the safety rules and command each battery on its own. ``mode='status'`` 
 the devices when the container has new commands (strategy or override changed in the dashboard).
 
 Trial (``live=False``, or the dashboard's ``sturen: false``) measures, asks and decides but commands nothing and
-stores nothing a live cycle would (last actions, cached answer, reports), as the Homey script. Reports are Dutch, as
-the Homey notifications; each text is shown at most once per 6 hours.
+stores nothing a live cycle would (last actions, cached answer, reports), as the Homey script. Only a bridge started
+live remembers the dashboard's ``sturen`` flag (``state.steer``), also while that flag makes the cycle a trial. Reports
+are Dutch, as the Homey notifications; each text is shown at most once per 6 hours. Error texts are scrubbed of URL
+secrets (user info, query string) before they reach a log line or report.
+
+Stricter than the Homey script: when no phase current is known (no meter, meter failed, or a meter without phases)
+the fuse cannot be checked, so a LADEN command is replaced by a hold at 0 W with the report
+'zekering onbekend, laden gestopt'. Discharging and following the house are unchanged.
 """
 
 from __future__ import annotations
@@ -16,17 +22,26 @@ import logging
 from datetime import UTC, datetime
 
 from bridge import protocol, safety
-from bridge.drivers import Driver, DriverError, make, number
+from bridge.drivers import Driver, DriverError, make, number, scrub
 
 log = logging.getLogger('bridge')
 
 QUARTER_MS = 15 * 60000
 REPORT_REPEAT_MS = 6 * 3600 * 1000
 NO_STEER = ' (proef: dashboard staat op niet sturen)'
+FUSE_UNKNOWN_NOTE = ' (zekering onbekend)'
+FUSE_UNKNOWN_REPORT = 'zekering onbekend, laden gestopt'
 
 
 class ConfigError(Exception):
     """The configuration cannot be used; the message is readable."""
+
+
+def _describe(e: Exception) -> str:
+    """A safe text for an error: our own readable messages with URL secrets scrubbed, otherwise only the type."""
+    if isinstance(e, (DriverError, protocol.ContainerError, ConfigError)):
+        return scrub(str(e)) or type(e).__name__
+    return type(e).__name__
 
 
 class _Broken(Driver):
@@ -47,7 +62,7 @@ def _build(item: dict) -> Driver:
     try:
         return make(item.get('driver'), item.get('settings') or {})
     except Exception as e:  # noqa: BLE001 - a bad device must not take the others down
-        return _Broken(str(e) or type(e).__name__)
+        return _Broken(_describe(e))
 
 
 def build_drivers(config: dict | None) -> dict:
@@ -107,7 +122,7 @@ def _read(driver: Driver | None, role_keys: tuple[str, ...]) -> tuple[dict, str 
     try:
         raw = driver.read()
     except Exception as e:  # noqa: BLE001 - one device failing never stops the cycle
-        return empty, str(e) or type(e).__name__
+        return empty, _describe(e)
     if not isinstance(raw, dict):
         return empty, 'device gave no reading'
     return {k: number(raw.get(k)) if k != 'phases_a' else raw.get(k) for k in role_keys}, None
@@ -127,6 +142,7 @@ class _Cycle:
     def report(self, text: str) -> None:
         """Like report() in the Homey script: trial only logs; live keeps the last report and shows each text at
         most once per 6 hours."""
+        text = scrub(text)
         if not self.live:
             log.info('report (trial, not stored): %s', text)
             return
@@ -156,9 +172,9 @@ def run_cycle(
     try:
         batteries, problems = battery_configs(config)
     except ConfigError as e:
-        cycle.report(str(e))
+        cycle.report(_describe(e))
         _save(state)
-        return _log(f'Bridge {quarter} UTC | configuration refused: {e}')
+        return _log(f'Bridge {quarter} UTC | configuration refused: {_describe(e)}')
     if not batteries and not problems:
         return _log(f'Bridge {quarter} UTC | no batteries configured, set up the devices in the dashboard')
 
@@ -166,8 +182,12 @@ def run_cycle(
         try:
             changed = container.post('/api/v1/status', protocol.status_request(cycle.now, version, None))
         except Exception as e:  # noqa: BLE001 - the quarter step takes care of the fallback
-            return _log(f'Status: container not reachable ({e}); the quarter step handles the fallback')
-        if not isinstance(changed, dict) or not isinstance(changed.get('opdrachten'), list):
+            return _log(f'Status: container not reachable ({_describe(e)}); the quarter step handles the fallback')
+        if not isinstance(changed, dict):
+            changed = {}
+        if live and isinstance(changed.get('sturen'), bool):  # a status answer only sets the flag, never clears it
+            state.steer = changed['sturen']
+        if not isinstance(changed.get('opdrachten'), list):
             return _log(f'Status {cycle.now.strftime("%H:%M")} UTC | no change')
 
     for text in problems:
@@ -223,6 +243,8 @@ def run_cycle(
     answer = None
     if mode == 'status':
         answer = {'opdrachten': changed['opdrachten'], 'plan': None}
+        if isinstance(changed.get('sturen'), bool):
+            answer['sturen'] = changed['sturen']
         source = 'container, gewijzigde sturing'
     else:
         source = 'container'
@@ -233,20 +255,22 @@ def run_cycle(
             )
             if not protocol.valid_answer(answer, cycle.now):
                 raise protocol.ContainerError('unexpected answer from the container')
-            state.steer = answer['sturen'] if isinstance(answer.get('sturen'), bool) else None
             if live:
+                # a step answer without the field clears the flag (protocol-v1.md)
+                state.steer = answer['sturen'] if isinstance(answer.get('sturen'), bool) else None
                 state.cache = {'t_ms': cycle.now_ms, 'answer': answer}
         except Exception as e:  # noqa: BLE001 - whatever went wrong, the batteries get the fallback
-            log.warning('container not used: %s', e)
+            cause = _describe(e)
+            log.warning('container not used: %s', cause)
             answer, source = protocol.fallback_answer(
                 state, names, quarter, cycle.now_ms, {cfg.name: cfg.max_w for cfg in batteries}
             )
             tail = "accu's op AUTO (volgen het huis)" if answer['plan'] is None else 'verder met het bewaarde plan'
-            cycle.report(f'container niet gebruikt ({e}), {tail}')
+            cycle.report(f'container niet gebruikt ({cause}), {tail}')
 
     # ---------- 3. check ----------
-    # The dashboard's "do not steer" holds until a step answer says otherwise, also for a status change or a
-    # fallback (their answers do not carry the flag); a deliberate step beyond the Homey script.
+    # The dashboard's "do not steer" holds until an answer says otherwise, also for a fallback (which carries no
+    # flag); a deliberate step beyond the Homey script, pinned in docs/protocol-v1.md.
     steer = answer.get('sturen') if isinstance(answer.get('sturen'), bool) else state.steer
     if steer is False and cycle.live:
         cycle.live = False
@@ -262,6 +286,14 @@ def run_cycle(
         ],
         answer=answer,
     )
+    if not any(p is not None for p in phases):  # stricter than the Homey script: never charge blind on the fuse
+        charging = [c for c in decision.commands if c.action == 'LADEN' and c.power_w > 0]
+        for c in charging:
+            i = decision.commands.index(c)
+            decision.commands[i] = safety.Command(c.name, 'VASTHOUDEN', 'power', 0, FUSE_UNKNOWN_NOTE)
+        if charging:
+            decision.codes.append('fuse_unknown')
+            decision.reports.append(FUSE_UNKNOWN_REPORT)
     for text in decision.reports:
         cycle.report(text)
 
@@ -281,7 +313,7 @@ def run_cycle(
             done.append(f'{cfg.name} {command.action}{command.note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
             done.append(f'{cfg.name} MISLUKT')
-            cycle.report(f'{cfg.name} aansturen mislukt: {e}')
+            cycle.report(f'{cfg.name} aansturen mislukt: {_describe(e)}')
     if cycle.live:
         state.previous = previous
 

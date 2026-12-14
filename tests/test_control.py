@@ -420,6 +420,20 @@ class ManualControl(ServerCase):
             storage.kv_zet(con, 'laatste_stap', datetime.now(UTC).isoformat())
             self.assertTrue(ingest.sturing_staat(con)['stuurt'])
 
+    def test_status_carries_the_steer_flag_exactly_when_the_step_does(self):
+        self.step()
+        self.assertEqual(self.status(), {'opdrachten': None})  # not decided: no field, as in the step answer
+        self.assertEqual(self.dashboard({'sturen': False})[0], 200)
+        answer = self.status()
+        self.assertIs(answer['sturen'], False)
+        self.assertIsNotNone(answer['opdrachten'])  # a steering change is delivered within a minute
+        self.assertEqual(self.status(), {'opdrachten': None, 'sturen': False})
+        self.assertIs(self.step()['sturen'], False)
+        self.dashboard({'sturen': True})
+        self.assertIs(self.status()['sturen'], True)
+        self.dashboard({'sturen': None})
+        self.assertNotIn('sturen', self.status())
+
     def test_strategy_from_the_dashboard(self):
         self.fixture = fa.load('winter_avondpiek_middag')
         self.prepare(self.fixture)

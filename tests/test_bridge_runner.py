@@ -389,6 +389,87 @@ class Step(Base):
         self.assertEqual(fake.posts, [])
 
 
+class Fuse(Base):
+    """Stricter than the Homey script: without a known phase current the bridge never charges from the grid."""
+
+    def charge(self, **kw):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        return self.cycle(fake, **kw)
+
+    def test_no_meter_configured_holds_charging(self):
+        self.meter = None
+        summary = self.charge()
+        self.assertEqual(self.b1.powers, [0])
+        self.assertIn('accu-1 VASTHOUDEN (zekering onbekend)', summary)
+        self.assertEqual(self.b2.powers, [-800])  # discharging is unchanged
+        self.assertIn('zekering onbekend, laden gestopt', self.fresh_state().reported)
+
+    def test_meter_without_phases_holds_charging(self):
+        for phases in ((None, None, None), ()):
+            with self.subTest(phases=phases):
+                self.setUp()
+                self.meter.reading = meter(phases=phases)
+                summary = self.charge()
+                self.assertEqual(self.b1.powers, [0])
+                self.assertIn('(zekering onbekend)', summary)
+        self.setUp()
+        self.meter.reading = {**meter(), 'phases_a': None}
+        self.charge()
+        self.assertEqual(self.b1.powers, [0])
+
+    def test_one_known_phase_is_enough(self):
+        self.meter.reading = meter(phases=(None, 6, None))
+        summary = self.charge()
+        self.assertEqual(self.b1.powers, [2000])
+        self.assertNotIn('zekering onbekend', summary)
+        self.assertNotIn('zekering onbekend, laden gestopt', self.fresh_state().reported)
+
+    def test_follow_is_unchanged_without_phases(self):
+        self.meter.reading = meter(net_w=-1000, phases=(None, None, None))  # solar surplus: store it
+        auto = answer(opdrachten=[{'naam': n, 'actie': 'AUTO', 'vermogen_w': 0} for n in NAMES])
+        summary = self.cycle(FakeContainer({'/api/v1/stap': auto}))
+        self.assertEqual((self.b1.powers, self.b2.powers), ([500], [500]))
+        self.assertNotIn('zekering', summary)
+
+
+class Secrets(Base):
+    SECRET_ERROR = 'GET http://u:p@10.0.0.5/x?token=SECRET failed'
+
+    def test_driver_errors_never_leak_url_secrets(self):
+        self.meter.error = DriverError(self.SECRET_ERROR)
+        self.b1.error = DriverError(self.SECRET_ERROR)
+        self.b2.power_error = DriverError(self.SECRET_ERROR)
+        self.solar.error = DriverError(self.SECRET_ERROR)
+        summary = self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        stored = self.fresh_state()
+        everything = json.dumps([summary, stored.reported, stored.last_report, self.logs.lines])
+        self.assertNotIn('SECRET', everything)
+        self.assertNotIn('u:p@', everything)
+        self.assertIn('meter niet uitgelezen: GET http://10.0.0.5/x failed', stored.reported)
+        self.assertIn('accu-2 aansturen mislukt: GET http://10.0.0.5/x failed', stored.reported)
+
+    def test_other_exceptions_give_only_their_type(self):
+        self.b1.error = RuntimeError('token=SECRET in a bug')
+        self.cycle(FakeContainer({'/api/v1/stap': ValueError('SECRET')}))
+        stored = self.fresh_state()
+        everything = json.dumps([stored.reported, stored.last_report, self.logs.lines])
+        self.assertNotIn('SECRET', everything)
+        self.assertIn('accu-1 niet uitgelezen: RuntimeError', stored.reported)
+
+    def test_broken_driver_construction_is_scrubbed(self):
+        class Leaky(Driver):
+            def __init__(self, settings):
+                raise DriverError('bad url http://admin:pw@192.0.2.1/?key=SECRET')
+
+        with unittest.mock.patch.dict(REGISTRY, {'leaky': Leaky}):
+            config = bridge_config()
+            config['config']['accus'][0]['driver'] = 'leaky'
+            built = runner.build_drivers(config)
+        with self.assertRaises(DriverError) as ctx:
+            built['accus']['accu-1'].read()
+        self.assertEqual(str(ctx.exception), 'bad url http://192.0.2.1/')
+
+
 class Status(Base):
     def test_no_change_touches_no_device(self):
         fake = FakeContainer({'/api/v1/status': {'opdrachten': None}})
@@ -404,6 +485,33 @@ class Status(Base):
         summary = self.cycle(FakeContainer(), mode='status')
         self.assertIn('container not reachable (connection to the container refused)', summary)
         self.assertEqual((self.meter.reads, self.b1.powers), (0, []))
+
+    def test_dashboard_not_steering_makes_a_status_cycle_trial(self):
+        status = {'opdrachten': [{'naam': n, 'actie': 'VASTHOUDEN'} for n in NAMES], 'sturen': False}
+        summary = self.cycle(FakeContainer({'/api/v1/status': status}), mode='status')
+        self.assertIn('PROEF, niets aangestuurd | container, gewijzigde sturing (proef: dashboard', summary)
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], []))
+        self.assertIs(self.fresh_state().steer, False)
+
+    def test_explicit_true_clears_a_remembered_false(self):
+        self.state.steer = False
+        # a status answer without the field changes nothing, also when nothing changed
+        self.cycle(FakeContainer({'/api/v1/status': {'opdrachten': None}}), mode='status')
+        self.assertIs(self.state.steer, False)
+        self.cycle(FakeContainer({'/api/v1/status': {'opdrachten': None, 'sturen': True}}), mode='status')
+        self.assertIs(self.state.steer, True)
+        self.state.steer = False
+        summary = self.cycle(FakeContainer({'/api/v1/stap': answer(sturen=True)}))
+        self.assertIn('| LIVE |', summary)
+        self.assertEqual(self.b1.powers, [2000])
+        self.assertIs(self.fresh_state().steer, True)
+
+    def test_trial_does_not_store_the_flag(self):
+        self.cycle(FakeContainer({'/api/v1/stap': answer(sturen=False)}), live=False)
+        status = {'opdrachten': None, 'sturen': False}
+        self.cycle(FakeContainer({'/api/v1/status': status}), mode='status', live=False)
+        self.assertIsNone(self.state.steer)
+        self.assertIsNone(self.fresh_state().steer)
 
     def test_changed_commands_are_carried_out(self):
         self.state.cache = {'t_ms': NOW_MS - 60000, 'answer': answer()}
@@ -548,6 +656,7 @@ class Loop(Base):
         ):
             self.assertEqual(entry.main([]), 0)
         self.assertFalse(seen['live'])
+        self.assertEqual(logging.getLogger('bridge').level, logging.DEBUG)  # main() restores what it changed
         self.assertEqual({c.args[0] for c in sig.call_args_list}, {entry.signal.SIGTERM, entry.signal.SIGINT})
         text = out.getvalue()
         self.assertIn('trial', text)

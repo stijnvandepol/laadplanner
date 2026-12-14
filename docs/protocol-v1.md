@@ -19,11 +19,16 @@ action per battery), `adviezen`, `waarschuwingen`, `override` and, only when the
 `sturen: false` asks the link to run as a trial; `true` or a missing field leaves the link's own `LIVE` in charge. The
 link's safety rules (fuse, reserve, cold) always win over the answer.
 
+A link remembers the last `sturen: false` (the bridge keeps it in its state file) and stays in trial, also for status
+changes and for its fallback, until it sees `sturen: true` (in a step or status answer) or a step answer without the
+field. A status answer without the field changes nothing.
+
 ## `POST /api/v1/status` (every minute, optional)
 
 Request: `v`, `t`, `koppeling`, optionally `override` (`actie`, `tot`). Answer: `{"opdrachten": null}` when nothing
-changed, otherwise the same as a step answer. It makes a change in the dashboard (strategy, override) take effect
-within a minute.
+changed, otherwise `opdrachten`, `override` and `strategie` as in a step answer (no `plan`). Both forms carry `sturen`
+exactly when a step answer would: only when the dashboard decided. It makes a change in the dashboard (strategy,
+override, steering) take effect within a minute.
 
 ## `POST /api/v1/ontdek` (on demand)
 

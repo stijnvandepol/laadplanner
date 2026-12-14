@@ -6,7 +6,9 @@ Settings: ``role`` (meter | solar | battery, default battery), ``read_url``,
 ``write_method`` (default POST) and ``write_body`` in which ``{watt}`` is
 replaced by an integer. No other templating. Only http and https URLs.
 The names in ``json_paths`` are the read keys of the role (battery ``w`` is
-+ = charging; meter ``net_w`` is + = import).
++ = charging; meter ``net_w`` is + = import). A meter may also give its phase
+currents one by one as ``phase_l1_a``, ``phase_l2_a`` and ``phase_l3_a``; they
+become ``phases_a`` = [l1, l2, l3].
 
 NOT VERIFIED ON HARDWARE (TESTED = False).
 """
@@ -17,7 +19,7 @@ import json
 import urllib.parse
 import urllib.request
 
-from . import OPENER, READ_KEYS, ROLES, TIMEOUT_S, Driver, DriverError, dig, field, number, to_watt
+from . import OPENER, PHASE_KEYS, READ_KEYS, ROLES, TIMEOUT_S, Driver, DriverError, dig, field, number, to_watt
 
 
 def _check_url(url: str, what: str) -> str:
@@ -51,7 +53,8 @@ class GenericHttp(Driver):
         self.write_method = str(s.get('write_method') or 'POST').upper()
         if self.write_method not in ('POST', 'PUT', 'PATCH', 'GET'):
             raise DriverError('write_method must be POST, PUT, PATCH or GET')
-        unknown = sorted(set(self.json_paths) - set(READ_KEYS[self.ROLE]))
+        allowed = set(READ_KEYS[self.ROLE]) | (set(PHASE_KEYS) if self.ROLE == 'meter' else set())
+        unknown = sorted(set(self.json_paths) - allowed)
         if unknown:
             raise DriverError(f'json_paths names not valid for role {self.ROLE}: {", ".join(unknown)}')
         self.write_body = str(s.get('write_body') or '')
@@ -87,9 +90,15 @@ class GenericHttp(Driver):
         except ValueError as exc:
             raise DriverError('device did not answer with JSON') from exc
         out = {k: None for k in READ_KEYS[self.ROLE]}
+        phases = {}
         for name, path in self.json_paths.items():
-            value = dig(doc, path)
-            out[name] = number(value)
+            value = number(dig(doc, path))
+            if name in PHASE_KEYS:
+                phases[name] = value
+            else:
+                out[name] = value
+        if phases:
+            out['phases_a'] = [phases.get(k) for k in PHASE_KEYS]
         return out
 
     def set_power(self, watt: int) -> None:
