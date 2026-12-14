@@ -19,10 +19,12 @@
     setTimeout(() => { knop.textContent = t('start.kopieer'); }, 2500);
   };
 
+  // klaar: true = done, false = to do, null = optional (a step not everyone needs, e.g. the bridge for Homey users)
   function stap(nr, klaar, titel, ...inhoud) {
+    const staat = klaar ? '✓ ' + t('start.klaar') : klaar === null ? t('start.optioneel') : t('start.open');
     return el('section', { className: 'kaart start-stap' },
       el('div', { className: 'kaart-kop' }, el('h2', { textContent: nr + '. ' + t(titel) }),
-        el('span', { className: 'kaart-sub', textContent: klaar ? '✓ ' + t('start.klaar') : t('start.open') })),
+        el('span', { className: 'kaart-sub', textContent: staat })),
       ...inhoud);
   }
   const tekst = (sleutel, vars) => el('p', { className: 'tekst', textContent: t(sleutel, vars) });
@@ -121,8 +123,10 @@
   }
 
   async function bridgeStap(mag) {
-    if (!mag) return stap(6, false, 'start.bridge_kop', tekst('start.script_na_wachtwoord'));
-    const d = await haal('/api/bridge');
+    if (!mag) return stap(6, null, 'start.bridge_kop', tekst('start.script_na_wachtwoord'));
+    let d;
+    try { d = await haal('/api/bridge'); }
+    catch (e) { return stap(6, null, 'start.bridge_kop', tekst('start.bridge_niet_beschikbaar')); }   // never takes the tab down
     const cfg = d.config || {};
     const meter = driverRij('meter', d.drivers, cfg.meter, t('start.bridge_meter'), 'br-meter');
     const accus = d.accus.map((naam, i) => {
@@ -131,12 +135,20 @@
     });
     const zonLijst = el('div', { className: 'bridge-zon' });
     const zonRijen = [];
+    let zonTeller = 0;   // for unique element ids only
+    const vrijeNaam = () => {   // the lowest zon-<n> not in use, so remove-then-add never gives a name twice
+      const bezet = new Set(zonRijen.map(z => z.naam));
+      let n = 1;
+      while (bezet.has('zon-' + n)) n += 1;
+      return 'zon-' + n;
+    };
     const voegZonToe = huidig => {
-      const nr = zonRijen.length + 1;
-      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr }), 'br-zon-' + nr);
+      const naam = huidig ? huidig.naam : vrijeNaam();
+      zonTeller += 1;
+      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr: naam.replace(/^zon-/, '') }), 'br-zon-' + zonTeller);
       const weg = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_zon_weg') });
       const wrap = el('div', {}, rij.el, weg);
-      const item = { rij, wrap, naam: huidig ? huidig.naam : 'zon-' + nr };
+      const item = { rij, wrap, naam };
       weg.addEventListener('click', () => { zonRijen.splice(zonRijen.indexOf(item), 1); wrap.remove(); });
       zonRijen.push(item); zonLijst.append(wrap);
     };
@@ -191,7 +203,8 @@
       regels.append(tekst('start.bridge_proef'));
     }
 
-    return stap(6, Boolean(d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length)), 'start.bridge_kop',
+    const ingesteld = Boolean(d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length));
+    return stap(6, ingesteld || null, 'start.bridge_kop',
       tekst('start.bridge_tekst'),
       meter.el,
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_zon') }), zonLijst, el('p', { className: 'knoppen' }, plus),
