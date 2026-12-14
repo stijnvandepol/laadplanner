@@ -66,7 +66,8 @@
     const m = $('melding');
     m.replaceChildren();
     const regels = [];
-    if (oud) regels.push(['!', 'var(--waarschuwing)', laatst
+    // the Overzicht tab says this itself, with the age, in its state card
+    if (oud && actief !== 'overzicht') regels.push(['!', 'var(--waarschuwing)', laatst
       ? t('melding.stil', { min: Math.round((Date.now() - laatst) / 60000) })
       : t('melding.niets')]);
     if (nu.fout && typeof nu.fout === 'string') {

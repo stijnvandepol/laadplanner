@@ -58,13 +58,36 @@
   const leeftijd = min => min < 90 ? t('overzicht.min', { n: Math.max(0, Math.round(min)) })
     : min < 48 * 60 ? t('overzicht.uur', { n: Math.round(min / 60) }) : t('overzicht.dagen', { n: Math.round(min / 1440) });
 
+  // ---------- what to show: pure decisions, tested under node (tests/test_glance_ui.py) ----------
+  // 'nooit' = nothing ever received, 'oud' = data too old, 'actie' = a known current action, 'geen_plan' = none for now
+  function soort(d) {
+    const act = (d && d.actueel) || {}, ts = (d && d.toestand) || {};
+    if (act.minuten == null) return 'nooit';
+    if (act.oud) return 'oud';
+    return ACTIES[ts.actie] ? 'actie' : 'geen_plan';
+  }
+  // the line under a battery: no live-looking power while the data is old
+  function accuRegel(a, oud) {
+    if (a.soc == null) return t('overzicht.geen_meting');
+    if (oud) return t('overzicht.laatst_gemeten');
+    return a.richting === 'laden' ? t('nu.laadt', { w: watt(a.w) }) : a.richting === 'ontladen' ? t('nu.levert', { w: watt(a.w) })
+      : a.richting === 'stil' ? t('nu.stil') : '';
+  }
+  // a fresh install never received anything, so the script check fails: that is waiting, not a breakdown
+  function gezondStaat(d) {
+    const g = (d && d.gezondheid) || {}, eerste = g.eerste;
+    const opzetten = !!eerste && eerste.id === 'script' && ((d && d.actueel) || {}).minuten == null;
+    return { staat: opzetten ? 'wacht' : (GEZOND[g.staat] ? g.staat : 'wacht'), opzetten };
+  }
+
   // ---------- 1. state ----------
   function toestandKaart(d) {
     const ts = d.toestand || {}, act = d.actueel || {};
     const enkel = d.accus_totaal === 1;
+    const s = soort(d);
     const bekend = ACTIES[ts.actie] ? ts.actie : null;
-    const nooit = act.minuten == null;
-    const oud = !nooit && act.oud;
+    const nooit = s === 'nooit';
+    const oud = s === 'oud';
     const actieWoord = bekend ? t('overzicht.actie.' + bekend) : null;
     const tot = ts.tot ? t('overzicht.tot', { tijd: tijdTekst(ts.tot) || ts.tot }) : t('overzicht.tot_einde');
 
@@ -75,7 +98,7 @@
         el('p', {}, el('a', { className: 'knop ov-link', href: '#start', textContent: t('overzicht.naar_start') })));
     } else if (oud) {
       kop = t('overzicht.oud_kop');
-      regels.push(el('p', { className: 'ov-banner', role: 'status', textContent: t('overzicht.oud', { tijd: leeftijd(act.minuten) }) }));
+      regels.push(el('p', { className: 'ov-banner', textContent: t('overzicht.oud', { tijd: leeftijd(act.minuten) }) }));
       if (actieWoord) regels.push(el('p', { className: 'ov-uitleg', textContent: t('overzicht.oud_plan', { actie: actieWoord, tot }) }));
     } else if (actieWoord) {
       kop = ts.handmatig ? t('overzicht.handmatig', { actie: actieWoord }) : actieWoord;
@@ -102,19 +125,14 @@
   }
   function accuKaart(d) {
     const accus = (d.accus || []).slice().sort((a, b) => String(a.naam).localeCompare(String(b.naam), locale));
-    const oud = (d.actueel || {}).oud && (d.actueel || {}).minuten != null;
+    const oud = soort(d) === 'oud';
     const kaart = el('section', { className: 'kaart', 'aria-labelledby': 'ov-accus-kop' },
-      el('div', { className: 'kaart-kop' }, el('h2', { id: 'ov-accus-kop', textContent: t('overzicht.accus') }),
-        oud ? el('span', { className: 'kaart-sub', textContent: t('overzicht.laatst_gemeten') }) : null));
+      el('div', { className: 'kaart-kop' }, el('h2', { id: 'ov-accus-kop', textContent: t('overzicht.accus') })));
     if (!accus.length) { kaart.append(el('p', { className: 'tekst', textContent: t('overzicht.geen_accus') })); return kaart; }
     const rij = (naam, soc, sub, cls) => el('div', { className: 'ov-accu' + (cls ? ' ' + cls : '') },
       el('div', { className: 'ov-accu-rij' }, el('span', { className: 'ov-accu-naam', textContent: naam }), el('span', { className: 'ov-accu-soc', textContent: pct(soc) })),
       balk(soc), el('div', { className: 'kaart-sub', textContent: sub }));
-    for (const a of accus) {
-      const sub = a.soc == null ? t('overzicht.geen_meting') : a.richting === 'laden' ? t('nu.laadt', { w: watt(a.w) })
-        : a.richting === 'ontladen' ? t('nu.levert', { w: watt(a.w) }) : a.richting === 'stil' ? t('nu.stil') : '';
-      kaart.append(rij(a.naam, a.soc, sub));
-    }
+    for (const a of accus) kaart.append(rij(a.naam, a.soc, accuRegel(a, oud)));
     if (accus.length > 1) {
       const deel = d.accus_gemeten < d.accus_totaal ? t('overzicht.deels', { n: d.accus_gemeten, van: d.accus_totaal }) : t('overzicht.samen_sub');
       kaart.append(rij(t('overzicht.samen'), d.totaal_soc, deel, 'ov-samen'));
@@ -149,9 +167,7 @@
   const GEZOND = { ok: 'var(--goed)', waarschuwing: 'var(--waarschuwing)', fout: 'var(--kritiek)', wacht: 'var(--neutraal)' };
   function gezondKaart(d) {
     const g = d.gezondheid || {}, eerste = g.eerste;
-    // a fresh install: nothing was ever received, so the script check fails; that is waiting, not a breakdown
-    const opzetten = eerste && eerste.id === 'script' && (d.actueel || {}).minuten == null;
-    const staat = opzetten ? 'wacht' : (GEZOND[g.staat] ? g.staat : 'wacht');
+    const { staat, opzetten } = gezondStaat(d);
     const punt = el('span', { className: 'ov-punt', 'aria-hidden': 'true' });
     punt.style.background = GEZOND[staat];
     const kaart = el('section', { className: 'kaart', 'aria-labelledby': 'ov-gezond-kop' },
@@ -222,13 +238,36 @@
     return kaart;
   }
 
-  async function laad() {
+  // one fetch at a time: a tick that comes while one is running gets the running one; an older answer never wins
+  let bezig = null, volgnummer = 0, bijgewerkt = 0;
+  function laad() {
+    if (!bezig) bezig = haalEnToon().finally(() => { bezig = null; });
+    return bezig;
+  }
+  async function haalEnToon() {
+    const nr = ++volgnummer;
     const [o, c] = await Promise.allSettled([haal('/api/overzicht'), haal('/api/cijfers')]);
-    if (o.status !== 'fulfilled') throw o.reason;
+    if (nr !== volgnummer) return;
+    const houder = $('overzicht');
+    if (o.status !== 'fulfilled') {
+      // keep what is on screen, but say in words that it is no longer current
+      if (houder.firstChild) {
+        let m = $('ov-verouderd');
+        if (!m) { m = el('p', { id: 'ov-verouderd', className: 'ov-banner' }); houder.prepend(m); }
+        m.textContent = t('overzicht.verouderd', { tijd: fTijd.format(new Date(bijgewerkt)) });
+      }
+      throw o.reason;
+    }
     const d = o.value, cijfers = c.status === 'fulfilled' ? c.value : null;
     const vandaag = cijfers && (cijfers.dagen || []).find(r => r.dag === lokaleDag(Date.now()));
-    $('overzicht').replaceChildren(toestandKaart(d), accuKaart(d), vandaagKaart(d, vandaag), gezondKaart(d), cijfersKaart(cijfers));
+    houder.replaceChildren(toestandKaart(d), accuKaart(d), vandaagKaart(d, vandaag), gezondKaart(d), cijfersKaart(cijfers));
+    bijgewerkt = Date.now();
   }
+  // back on the page after a while: refresh at once instead of waiting for the next minute
+  document.addEventListener('visibilitychange', () => {
+    const tab = $('tab-overzicht');
+    if (document.visibilityState === 'visible' && tab && !tab.hidden && Date.now() - bijgewerkt > 60000) laad().catch(() => {});
+  });
 
-  window.Overzicht = { laad };
+  window.Overzicht = { laad, soort, accuRegel, gezondStaat };
 })();

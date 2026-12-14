@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -32,7 +34,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('id="tab-overzicht"', html)
         app = (STATIC / 'app.js').read_text(encoding='utf-8')
         self.assertIn('overzicht: () => window.Overzicht.laad()', app)
-        self.assertIn(": 'overzicht';", app)  # an empty or unknown address opens the overview
+        # an empty or unknown address opens the overview: the fallback of uitAdres()
+        body = app.split('const uitAdres = ')[1].split('};')[0]
+        self.assertRegex(body, r":\s*'overzicht'\s*;\s*$")
 
     def test_script_loads_before_app(self):
         loader = (STATIC / 'i18n.js').read_text(encoding='utf-8')
@@ -108,6 +112,74 @@ class DataKeys(unittest.TestCase):
         day = stats.build(score={'2026-12-13': {'n': 96}}, today='2026-12-14', capacities_kwh=10)['dagen'][0]
         self.assertGreaterEqual(
             set(day), {'dag', 'besparing', 'afname_kwh', 'teruglevering_kwh', 'volledig', 'verbruik_fout_pct'}
+        )
+
+
+NODE = shutil.which('node')
+HARNESS = """
+const fs = require('fs');
+const window = { I18N: { locale: 'nl-NL', t: (k, v) => (v ? k + ' ' + JSON.stringify(v) : k) } };
+const document = { addEventListener() {}, getElementById() { return null; }, visibilityState: 'visible' };
+new Function('window', 'document', fs.readFileSync(process.argv[1], 'utf8'))(window, document);
+const cases = JSON.parse(process.argv[2]);
+const O = window.Overzicht;
+console.log(JSON.stringify(cases.map(([fn, ...args]) => O[fn](...args))));
+"""
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class Decisions(unittest.TestCase):
+    """The pure decisions of overzicht.js, run under node: which state, which battery line, which health word."""
+
+    def run_js(self, *cases):
+        out = subprocess.run(
+            [NODE, '-e', HARNESS, str(STATIC / 'overzicht.js'), json.dumps(cases)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(out.stdout)
+
+    def test_state_kind(self):
+        never = {'actueel': {'minuten': None, 'oud': True}, 'toestand': {'actie': 'LADEN'}}
+        stale = {'actueel': {'minuten': 190, 'oud': True}, 'toestand': {'actie': 'LADEN'}}
+        fresh = {'actueel': {'minuten': 2, 'oud': False}, 'toestand': {'actie': 'LADEN'}}
+        unknown = {'actueel': {'minuten': 2, 'oud': False}, 'toestand': {'actie': 'IETS'}}
+        none = {'actueel': {'minuten': 2, 'oud': False}, 'toestand': {'actie': None}}
+        got = self.run_js(*[['soort', d] for d in (never, stale, fresh, unknown, none, {})])
+        self.assertEqual(got, ['nooit', 'oud', 'actie', 'geen_plan', 'geen_plan', 'nooit'])
+
+    def test_stale_battery_shows_no_live_power(self):
+        a = {'naam': 'accu-1', 'soc': 64, 'w': 1850, 'richting': 'laden'}
+        live, stale, missing = self.run_js(
+            ['accuRegel', a, False], ['accuRegel', a, True], ['accuRegel', {'naam': 'x', 'soc': None}, True]
+        )
+        self.assertTrue(live.startswith('nu.laadt'), live)
+        self.assertEqual(stale, 'overzicht.laatst_gemeten')
+        self.assertEqual(missing, 'overzicht.geen_meting')
+
+    def test_fresh_install_is_waiting_not_a_fault(self):
+        fresh = {
+            'gezondheid': {'staat': 'fout', 'eerste': {'id': 'script', 'staat': 'fout'}},
+            'actueel': {'minuten': None},
+        }
+        silent = {
+            'gezondheid': {'staat': 'fout', 'eerste': {'id': 'script', 'staat': 'fout'}},
+            'actueel': {'minuten': 300},
+        }
+        token = {
+            'gezondheid': {'staat': 'fout', 'eerste': {'id': 'token', 'staat': 'fout'}},
+            'actueel': {'minuten': None},
+        }
+        got = self.run_js(['gezondStaat', fresh], ['gezondStaat', silent], ['gezondStaat', token], ['gezondStaat', {}])
+        self.assertEqual(
+            got,
+            [
+                {'staat': 'wacht', 'opzetten': True},
+                {'staat': 'fout', 'opzetten': False},
+                {'staat': 'fout', 'opzetten': False},
+                {'staat': 'wacht', 'opzetten': False},
+            ],
         )
 
 

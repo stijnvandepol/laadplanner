@@ -446,7 +446,7 @@
   "overzicht.naar_status": "Bekijk de status",
   "overzicht.open.container": "De container heeft een probleem.",
   "overzicht.open.wachtwoord": "Er is geen wachtwoord ingesteld voor het dashboard.",
-  "overzicht.open.token": "De sleutel tussen script en container ontbreekt.",
+  "overzicht.open.token": "De sleutel tussen script en container ontbreekt. Zet DASHBOARD_TOKEN in de container en dezelfde waarde in het script.",
   "overzicht.open.script": "Er komen geen metingen meer binnen van het script of de bridge.",
   "overzicht.open.sturing": "De accu-sturing loopt niet zoals verwacht.",
   "overzicht.open.profiel": "Het huishoudprofiel is nog niet bevestigd.",
@@ -472,5 +472,6 @@
   "overzicht.verbruik_ernaast": "De verbruiksvoorspelling zat gemiddeld {pct}% ernaast.",
   "overzicht.voorspelling_leeg": "Nog geen volledige dagen om de voorspelling mee te vergelijken.",
   "overzicht.voorspelling_uitleg": "Over de volledige dagen van de laatste 30 dagen: hoeveel de voorspelling per dag afweek van de meting.",
-  "overzicht.cijfers_sub": "laatste 7 en 30 dagen, alleen volledige dagen tellen mee"
+  "overzicht.cijfers_sub": "laatste 7 en 30 dagen, alleen volledige dagen tellen mee",
+  "overzicht.verouderd": "Verouderd: bijwerken lukte niet. Wat hieronder staat, is van {tijd}."
 }

@@ -446,7 +446,7 @@
   "overzicht.naar_status": "View the status",
   "overzicht.open.container": "The container has a problem.",
   "overzicht.open.wachtwoord": "No password is set for the dashboard.",
-  "overzicht.open.token": "The key between script and container is missing.",
+  "overzicht.open.token": "The key between script and container is missing. Set DASHBOARD_TOKEN in the container and the same value in the script.",
   "overzicht.open.script": "No measurements are coming in from the script or the bridge.",
   "overzicht.open.sturing": "Battery control is not running as expected.",
   "overzicht.open.profiel": "The household profile has not been confirmed yet.",
@@ -472,5 +472,6 @@
   "overzicht.verbruik_ernaast": "The consumption forecast was off by {pct}% on average.",
   "overzicht.voorspelling_leeg": "No complete days yet to compare the forecast with.",
   "overzicht.voorspelling_uitleg": "Over the complete days of the last 30 days: how far the daily forecast was from the measurement.",
-  "overzicht.cijfers_sub": "last 7 and 30 days, only complete days count"
+  "overzicht.cijfers_sub": "last 7 and 30 days, only complete days count",
+  "overzicht.verouderd": "Out of date: refreshing failed. What is shown below is from {tijd}."
 }
