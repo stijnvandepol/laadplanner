@@ -1,8 +1,9 @@
 # Protocol v1: the link between Homey and the container
 
 The container never talks to batteries or Homey. A link (the script `homey/Accu-Uitvoerder.js`, the bridge in `app/bridge/`,
-or a future Homey app) measures, asks the container what to do and executes the answer after its own safety checks. All calls are `POST`
-with `Authorization: Bearer <token>` and a JSON body. Field names are Dutch, as in the code.
+or a future Homey app) measures, asks the container what to do and executes the answer after its own safety checks. All calls
+carry `Authorization: Bearer <token>`; they are `POST` with a JSON body, except `GET /api/v1/bridge`. Field names are
+Dutch, as in the code.
 
 ## `POST /api/v1/stap` (every quarter hour)
 
@@ -19,9 +20,10 @@ action per battery), `adviezen`, `waarschuwingen`, `override` and, only when the
 `sturen: false` asks the link to run as a trial; `true` or a missing field leaves the link's own `LIVE` in charge. The
 link's safety rules (fuse, reserve, cold) always win over the answer.
 
-A link remembers the last `sturen: false` (the bridge keeps it in its state file) and stays in trial, also for status
-changes and for its fallback, until it sees `sturen: true` (in a step or status answer) or a step answer without the
-field. A status answer without the field changes nothing.
+Both links apply `sturen: false` from a step answer and from a status answer. The bridge also remembers the last
+`sturen: false` (in its state file, saved at once) and stays in trial, also for status changes and for its fallback,
+until it sees `sturen: true` (in a step or status answer) or a step answer without the field; a status answer without
+the field changes nothing. The Homey script does not remember it: it applies the flag of each answer it gets.
 
 ## `POST /api/v1/status` (every minute, optional)
 

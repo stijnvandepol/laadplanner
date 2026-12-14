@@ -27,6 +27,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Without phase currents (no meter, meter failed, or a meter without phases) the bridge replaces a LADEN command by a
   hold at 0 W with the report `zekering onbekend, laden gestopt`; stricter than the Homey script.
 
+### Fixed
+- `homey/Accu-Uitvoerder.js` dropped `sturen` from a status answer, so a dashboard set to "niet sturen" did not stop
+  a change delivered by the status call; it now runs that call as a trial too.
+
 ### Security
 - The bridge never follows HTTP redirects and ignores proxy environment variables.
 - URL secrets (user info, query string) and the token are scrubbed from bridge logs and reports; the state file is
