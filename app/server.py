@@ -13,6 +13,9 @@ from urllib.parse import parse_qs, urlparse
 import conf
 import discovery
 from api import (
+    api_bridge,
+    api_bridge_dashboard,
+    api_bridge_zet,
     api_dag,
     api_export,
     api_health,
@@ -86,6 +89,10 @@ class Handler(BaseHTTPRequestHandler):
             log.exception('verzoek van de koppeling mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
+    def token_ok(self):
+        auth = self.headers.get('Authorization', '')
+        return bool(conf.TOKEN) and hmac.compare_digest(auth.encode(), ('Bearer ' + conf.TOKEN).encode())
+
     def ingelogd(self):
         """Vraagt een wachtwoord als DASHBOARD_WACHTWOORD gezet is (HTTP Basic; de naam maakt niet uit)."""
         if not conf.WACHTWOORD:
@@ -112,6 +119,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path == '/api/v1/bridge':      # the bridge is a machine client: bearer token, never the password
+            if not self.token_ok():
+                return self.stuur(401, {'fout': 'token klopt niet'})
+            return self.stuur(200, api_bridge())
         # /health blijft open: de healthcheck van Docker heeft geen wachtwoord
         if u.path != '/health' and not self.ingelogd():
             return self.vraag_wachtwoord()
@@ -132,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_export())
             if u.path == '/api/sturing':
                 return self.stuur(200, api_sturing())
+            if u.path == '/api/bridge':
+                return self.stuur(200, api_bridge_dashboard())
             if u.path == '/api/schaduw':
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
@@ -182,8 +195,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.dashboard_actie(DASHBOARD_ACTIES[pad])
         if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek'):
             return self.stuur(404, {'fout': 'niet gevonden'})
-        auth = self.headers.get('Authorization', '')
-        if not conf.TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + conf.TOKEN).encode()):
+        if not self.token_ok():
             return self.stuur(401, {'fout': 'token klopt niet'})
         p = self.lees_json()
         if p is None:
@@ -229,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fout(500, 'interne fout, zie het log van de container')
 
 DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
+                    '/api/v1/bridge': api_bridge_zet,
                     '/api/weekcontrole': api_weekcontrole, '/api/instellingen': api_instellingen_zet}
 
 if __name__ == '__main__':
