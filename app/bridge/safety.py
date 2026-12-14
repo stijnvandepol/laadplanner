@@ -54,7 +54,10 @@ class Command:
 @dataclass
 class Decision:
     commands: list[Command] = field(default_factory=list)
-    reports: list[str] = field(default_factory=list)
+    reports: list[str] = field(default_factory=list)  # Dutch texts, as the Homey notifications
+    codes: list[str] = field(
+        default_factory=list
+    )  # stable code per report, same order: silent, not_charging, not_delivering, meter_missing
 
 
 def _js_round(x: float, n: int = 0) -> float:
@@ -89,9 +92,18 @@ def decide(
     """Check the container's answer against the safety rules and work out the command per battery."""
     commands_in = [o for o in (answer.get('opdrachten') or []) if isinstance(o, dict)]
     plan = answer.get('plan')
-    plan_row = next((x for x in plan if x and x[0] == quarter), None) if isinstance(plan, list) else None
+    plan_row = (
+        next((x for x in plan if isinstance(x, (list, tuple)) and x and x[0] == quarter), None)
+        if isinstance(plan, list)
+        else None
+    )
     # expected demand of the house this quarter (W, + = demand), as the plan has it; without a plan the meter
-    if plan_row and len(plan_row) > 5 and isinstance(plan_row[5], (int, float)) and not isinstance(plan_row[5], bool):
+    if (
+        plan_row is not None
+        and len(plan_row) > 5
+        and isinstance(plan_row[5], (int, float))
+        and not isinstance(plan_row[5], bool)
+    ):
         demand_w = plan_row[5]
     else:
         demand_w = net_w or 0
@@ -139,6 +151,11 @@ def decide(
         follow_w[cfg.name] = 0 if abs(w) < FOLLOW_MIN_W else int(_js_round(w))
 
     decision = Decision()
+
+    def report(code: str, text: str) -> None:
+        decision.codes.append(code)
+        decision.reports.append(text)
+
     for cfg, now, previous in batteries:
         o = next((x for x in commands_in if x.get('naam') == cfg.name), {'actie': 'AUTO', 'vermogen_w': 0})
         max_w = cfg.max_w
@@ -151,9 +168,9 @@ def decide(
         own_power = now.w or 0  # + = charging
 
         if silent is not None and silent > SILENT_ALARM_S:
-            decision.reports.append(cfg.name + ' stuurt geen data meer, controleer wifi en de accu-app in Homey')
+            report('silent', cfg.name + ' stuurt geen data meer, controleer wifi en de accu-app in Homey')
         elif previous == 'LADEN' and soc is not None and soc < 97 and own_power < 200:
-            decision.reports.append(cfg.name + ' laadt niet terwijl dat wel de opdracht was')
+            report('not_charging', cfg.name + ' laadt niet terwijl dat wel de opdracht was')
         elif (
             previous == 'AUTO'
             and house_w is not None
@@ -162,14 +179,14 @@ def decide(
             and soc - reserve_of(cfg) > FOLLOW_NEAR_RESERVE_PCT
             and -own_power < FOLLOW_MIN_W
         ):
-            decision.reports.append(cfg.name + ' levert niet aan het huis terwijl dat wel de opdracht was')
+            report('not_delivering', cfg.name + ' levert niet aan het huis terwijl dat wel de opdracht was')
         if blocked_by_reserve(cfg, now, action):
             action = 'VASTHOUDEN'
             note = ' (reserve ' + _num(cfg.min_pct) + '%)'
         if action == 'AUTO' and cfg.method == 'follow' and house_w is None:
             action = 'VASTHOUDEN'
             note = ' (meter onbekend)'
-            decision.reports.append(cfg.name + ': geen meterwaarde, accu vastgehouden op 0 W')
+            report('meter_missing', cfg.name + ': geen meterwaarde, accu vastgehouden op 0 W')
         if action == 'LADEN':
             # fuse: the highest phase current decides how much more may be drawn
             room = math.floor(((PHASE_MAX_A - max_current) * 230 + max(0, own_power)) / 50) * 50

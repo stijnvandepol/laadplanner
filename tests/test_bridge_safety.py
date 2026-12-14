@@ -55,6 +55,10 @@ def simple(*, net_w=800, soc=50, w=0, temp=4, silent_s=10, previous=None, min_pc
     )
 
 
+def got_codes(case):
+    return run_input(case['input']).codes
+
+
 class SharedCases(unittest.TestCase):
     def test_cases_exist(self):
         self.assertGreaterEqual(len(CASES), 25)
@@ -69,6 +73,8 @@ class SharedCases(unittest.TestCase):
                     case['expect']['commands'],
                     case['name'],
                 )
+                if 'reports' in case['expect']:
+                    self.assertEqual(sorted(got_codes(case)), sorted(case['expect']['reports']), 'reports')
 
 
 class Notes(unittest.TestCase):

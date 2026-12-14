@@ -8,6 +8,10 @@ const { runLink } = require('./harness');
 const DIR = path.join(__dirname, '../cases/safety');
 const IDS = ['homey-id-venus1', 'homey-id-venus2'];   // accu-1 and accu-2, as in test_uitvoerder.js
 
+// Homey notification text -> the stable code safety.py gives the same report
+const REPORT_CODES = [['stuurt geen data meer', 'silent'], ['laadt niet terwijl', 'not_charging'], ['levert niet aan het huis', 'not_delivering'], ['geen meterwaarde', 'meter_missing']];
+const reportCode = text => { const m = REPORT_CODES.find(([part]) => text.includes(part)); return m ? m[1] : 'unknown: ' + text; };
+
 async function runCase(c) {
   const i = c.input;
   const nowMs = Date.parse(i.quarter.slice(0, 13) + ':00:00Z') + i.now_minute * 60000 + 12000;
@@ -36,7 +40,8 @@ async function runCase(c) {
     return { name: b.name, action: stored, kind: 'power', power_w: x.args.power === 0 ? 0 : -x.args.power };
   });
   commands.sort((a, b) => a.name.localeCompare(b.name));
-  return commands;
+  const notices = r.cards.filter(x => x.id.includes('notification')).map(x => x.args.text);
+  return { commands, reports: notices.map(reportCode).sort() };
 }
 
 (async () => {
@@ -45,7 +50,9 @@ async function runCase(c) {
     const c = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8'));
     if (c.homey === false) { skipped++; console.log('skip ' + file); continue; }
     try {
-      assert.deepStrictEqual(await runCase(c), [...c.expect.commands].sort((a, b) => a.name.localeCompare(b.name)));
+      const got = await runCase(c);
+      assert.deepStrictEqual(got.commands, [...c.expect.commands].sort((a, b) => a.name.localeCompare(b.name)));
+      if (c.expect.reports) assert.deepStrictEqual(got.reports, [...c.expect.reports].sort(), 'reports');
       ran++; console.log('ok   ' + file);
     } catch (e) { failed++; console.log('FAIL ' + file + ' (' + c.name + ')\n     ' + e.message.split('\n').join('\n     ')); }
   }
