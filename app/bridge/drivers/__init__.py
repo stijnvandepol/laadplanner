@@ -46,13 +46,19 @@ def number(value):
     """A finite int/float, else None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(value) else None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:  # an int too large for a float
+        return None
+
+
+MAX_WATT = 100_000  # sanity bound on a power command, far above any home battery
 
 
 def to_watt(watt) -> int:
-    """Whole watts from a number; DriverError for NaN, infinity or anything non-numeric."""
-    if isinstance(watt, bool) or not isinstance(watt, (int, float)) or not math.isfinite(watt):
-        raise DriverError('power must be a finite number')
+    """Whole watts from a number; DriverError for NaN, infinity, non-numeric or |watt| > MAX_WATT."""
+    if number(watt) is None or abs(watt) > MAX_WATT:
+        raise DriverError(f'power must be a finite number within +-{MAX_WATT} W')
     return int(watt)
 
 

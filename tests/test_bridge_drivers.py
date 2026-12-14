@@ -303,6 +303,14 @@ class HardeningTest(unittest.TestCase):
         self.addCleanup(fake.close)
         d = make('generic_http', {'read_url': fake.url + '/s', 'json_paths': {'w': 'p'}})
         self.assertIsNone(d.read()['w'])
+        self.assertIsNone(drivers.number(10**400))
+        huge = FakeHttp(
+            {'/h': (200, {'Content-Length': str(len(b'{"p": ' + b'9' * 400 + b'}'))}, b'{"p": ' + b'9' * 400 + b'}')}
+        )
+        self.addCleanup(huge.close)
+        d = make('generic_http', {'read_url': huge.url + '/h', 'json_paths': {'w': 'p'}})
+        self.assertIsNone(d.read()['w'])
+        self.assertEqual(drivers.to_watt(100000), 100000)
 
     def test_bad_watt_values(self):
         fake = FakeHttp({})
@@ -311,7 +319,7 @@ class HardeningTest(unittest.TestCase):
         m = FakeMarstek()
         self.addCleanup(m.close)
         b = make('marstek_udp', {'host': '127.0.0.1', 'port': m.port})
-        for bad in (float('nan'), float('inf'), -float('inf'), 'x', None, True):
+        for bad in (float('nan'), float('inf'), -float('inf'), 'x', None, True, 10**400, -(10**400), 1e308, 100001):
             for d in (g, b):
                 with self.assertRaises(DriverError):
                     d.set_power(bad)
@@ -337,8 +345,9 @@ class MarstekHardeningTest(unittest.TestCase):
             self.assertEqual(r['soc'], 55, mode)
         fake = FakeMarstek('error')
         self.addCleanup(fake.close)
-        with self.assertRaises(DriverError):
+        with self.assertRaises(DriverError) as ctx:
             make('marstek_udp', {'host': '127.0.0.1', 'port': fake.port}).read()
+        self.assertIn('Method not found', str(ctx.exception))
 
 
 class unittest_timeout:
