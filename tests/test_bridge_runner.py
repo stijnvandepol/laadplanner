@@ -1,0 +1,700 @@
+"""Bridge runner and entry point: one cycle with fake drivers and a fake container, the loop with a fake clock, and
+a full cycle against the real container in-process (no real devices, no real sleeping)."""
+
+import io
+import json
+import logging
+import os
+import tempfile
+import threading
+import unittest
+import unittest.mock
+from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
+from http.server import ThreadingHTTPServer
+
+os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
+os.environ.setdefault('DASHBOARD_TOKEN', 'test')
+os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+
+import fixture_adapter as fa  # noqa: E402
+import server  # noqa: E402
+import storage  # noqa: E402
+import test_control  # noqa: E402
+from bridge import __main__ as entry  # noqa: E402
+from bridge import __version__, runner  # noqa: E402
+from bridge.drivers import REGISTRY, Driver, DriverError  # noqa: E402
+from bridge.protocol import CLOCK_MESSAGE, Container, ContainerError  # noqa: E402
+from bridge.state import State  # noqa: E402
+from planner import __version__ as planner_version  # noqa: E402
+from planner import control  # noqa: E402
+
+NOW = datetime(2026, 12, 9, 9, 31, 5, tzinfo=UTC)
+NOW_MS = int(NOW.timestamp() * 1000)
+QUARTER = '2026-12-09T09:30'
+NAMES = ['accu-1', 'accu-2']
+
+
+class FakeDriver(Driver):
+    """A device whose readings and failures the test sets; power commands are recorded."""
+
+    def __init__(self, reading=None, error=None, power_error=None):
+        super().__init__({})
+        self.reading, self.error, self.power_error = reading, error, power_error
+        self.reads, self.powers = 0, []
+
+    def read(self):
+        self.reads += 1
+        if self.error:
+            raise self.error
+        return self.reading
+
+    def set_power(self, watt):
+        if self.power_error:
+            raise self.power_error
+        self.powers.append(watt)
+
+
+def battery(soc=60, w=0):
+    return {'soc': soc, 'w': w, 'temp': 15, 'silent_s': 10, 'noodstroom_w': 0, 'geladen_kwh': 1.5, 'ontladen_kwh': 2}
+
+
+def meter(net_w=500, phases=(5, 5, 5)):
+    return {'net_w': net_w, 'phases_a': list(phases), 'import_kwh': 100, 'export_kwh': 50}
+
+
+def bridge_config(**battery_extra):
+    return {
+        'config': {
+            'meter': {'driver': 'fake', 'settings': {}},
+            'zon': [{'naam': 'zon-1', 'driver': 'fake', 'settings': {}}],
+            'accus': [{'naam': n, 'driver': 'fake', 'settings': {}, 'max_w': None, **battery_extra} for n in NAMES],
+        },
+        'min': {'accu-1': 30, 'accu-2': 12},
+        'max_w': {'accu-1': 2500, 'accu-2': 2500},
+    }
+
+
+def answer(**extra):
+    out = {
+        'v': 1,
+        'opdrachten': [
+            {'naam': 'accu-1', 'actie': 'LADEN', 'vermogen_w': 2000},
+            {'naam': 'accu-2', 'actie': 'ONTLADEN', 'vermogen_w': 800},
+        ],
+        'plan': [[QUARTER, 'LADEN', 0.1, 0, 0, 0, 0, {'accu-1': 'LADEN', 'accu-2': 'ONTLADEN'}]],
+    }
+    out.update(extra)
+    return out
+
+
+class FakeContainer:
+    """Duck-typed protocol.Container: canned answers or exceptions per path, requests recorded."""
+
+    def __init__(self, routes=None):
+        self.routes = routes or {}
+        self.posts, self.gets = [], []
+
+    def _reply(self, path):
+        reply = self.routes.get(path, ContainerError('connection to the container refused'))
+        if isinstance(reply, Exception):
+            raise reply
+        return json.loads(json.dumps(reply))
+
+    def post(self, path, body):
+        self.posts.append((path, body))
+        return self._reply(path)
+
+    def get(self, path):
+        self.gets.append(path)
+        return self._reply(path)
+
+
+class Logs(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.path = os.path.join(self.dir, 'state.json')
+        self.state = State(self.path)
+        self.logs = Logs()
+        log = logging.getLogger('bridge')
+        old = (log.level, log.propagate)
+        log.addHandler(self.logs)
+        log.setLevel(logging.DEBUG)
+        log.propagate = False
+
+        def restore():
+            log.removeHandler(self.logs)
+            log.setLevel(old[0])
+            log.propagate = old[1]
+
+        self.addCleanup(restore)
+        self.meter = FakeDriver(meter())
+        self.solar = FakeDriver({'w': 1200})
+        self.b1, self.b2 = FakeDriver(battery(60)), FakeDriver(battery(60))
+
+    def drivers(self):
+        return {'meter': self.meter, 'zon': {'zon-1': self.solar}, 'accus': {'accu-1': self.b1, 'accu-2': self.b2}}
+
+    def cycle(self, container, mode='step', live=True, now=NOW, config=None, state=None):
+        return runner.run_cycle(
+            mode=mode,
+            container=container,
+            state=state or self.state,
+            drivers=self.drivers(),
+            config=config or bridge_config(),
+            now=now,
+            live=live,
+            version='9.9',
+        )
+
+    def fresh_state(self):
+        other = State(self.path)
+        other.load()
+        return other
+
+
+class Step(Base):
+    def test_live_step_sends_the_measurement_and_sets_the_powers(self):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        summary = self.cycle(fake)
+        self.assertEqual(self.b1.powers, [2000])
+        self.assertEqual(self.b2.powers, [-800])
+        self.assertEqual(summary, f'Bridge {QUARTER} UTC | LIVE | container | accu-1 LADEN 2000 W, accu-2 ONTLADEN')
+        (path, body) = fake.posts[0]
+        self.assertEqual(path, '/api/v1/stap')
+        self.assertEqual((body['v'], body['kwartier'], body['koppeling']), (1, QUARTER, 'bridge 9.9'))
+        self.assertEqual(body['t'], '2026-12-09T09:31:05.000Z')
+        self.assertEqual(
+            body['meting']['meter'], {'net_w': 500, 'afname_kwh': 100, 'teruglevering_kwh': 50, 'fasen_a': [5, 5, 5]}
+        )
+        self.assertEqual(body['meting']['zon'], [{'naam': 'zon-1', 'w': 1200}])
+        self.assertEqual(
+            body['meting']['accus'][0],
+            {
+                'naam': 'accu-1',
+                'soc': 60,
+                'w': 0,
+                'noodstroom_w': 0,
+                'temp': 15,
+                'stil_s': 10,
+                'geladen_kwh': 1.5,
+                'ontladen_kwh': 2,
+                'laatste_opdracht': None,
+            },
+        )
+        self.assertIsNone(body['historie'])  # minute 31: no history
+        stored = self.fresh_state()
+        self.assertEqual(stored.previous, {'accu-1': 'LADEN', 'accu-2': 'ONTLADEN'})
+        self.assertEqual(stored.cache, {'t_ms': NOW_MS, 'answer': answer()})
+        self.assertIn(summary, self.logs.lines)
+
+    def test_history_once_an_hour(self):
+        fake = FakeContainer({'/api/v1/stap': answer(plan=[['2026-12-09T09:00', 'LADEN']])})
+        self.cycle(fake, now=datetime(2026, 12, 9, 9, 0, 3, tzinfo=UTC))
+        self.assertEqual(fake.posts[0][1]['historie'], {'accu_log': []})
+
+    def test_previous_action_is_sent_back(self):
+        self.state.previous = {'accu-1': 'AUTO', 'accu-2': 'VERKOPEN'}
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        self.cycle(fake)
+        accus = fake.posts[0][1]['meting']['accus']
+        self.assertEqual([a['laatste_opdracht'] for a in accus], ['AUTO', None])
+
+    def test_trial_measures_and_asks_but_sets_and_stores_nothing(self):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        summary = self.cycle(fake, live=False)
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], []))
+        self.assertEqual(len(fake.posts), 1)
+        self.assertEqual(
+            summary,
+            f'Bridge {QUARTER} UTC | PROEF, niets aangestuurd | container | accu-1 LADEN 2000 W, accu-2 ONTLADEN',
+        )
+        self.assertEqual((self.state.previous, self.state.cache), ({}, None))  # not even in memory
+        self.state.save()
+        stored = self.fresh_state()
+        self.assertEqual((stored.previous, stored.cache), ({}, None))
+
+    def test_dashboard_not_steering_forces_trial(self):
+        fake = FakeContainer({'/api/v1/stap': answer(sturen=False)})
+        summary = self.cycle(fake)
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], []))
+        self.assertIn('PROEF, niets aangestuurd | container (proef: dashboard staat op niet sturen)', summary)
+        self.assertEqual(self.fresh_state().previous, {})
+        # the flag is remembered: a status change or a fallback in the meantime does not steer either
+        fake = FakeContainer({'/api/v1/status': {'opdrachten': [{'naam': 'accu-1', 'actie': 'LADEN'}]}})
+        self.assertIn('PROEF', self.cycle(fake, mode='status'))
+        self.assertIn('PROEF', self.cycle(FakeContainer()))
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], []))
+        # and cleared again by the next answer that does not carry it
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertEqual(self.b1.powers, [2000])
+
+    def test_meter_failure_holds_follow_batteries_at_zero(self):  # Review Focus 1
+        auto = answer(opdrachten=[{'naam': n, 'actie': 'AUTO', 'vermogen_w': 0} for n in NAMES])
+        for broken in (FakeDriver(error=DriverError('P1 meter not reachable')), FakeDriver(meter(net_w=None))):
+            with self.subTest(broken=broken.error):
+                self.setUp()
+                self.meter = broken
+                self.b1.reading = battery(80, w=-900)  # it delivered last quarter: never repeat a stale value
+                fake = FakeContainer({'/api/v1/stap': auto})
+                summary = self.cycle(fake)
+                self.assertEqual((self.b1.powers, self.b2.powers), ([0], [0]))
+                self.assertIn('accu-1 VASTHOUDEN (meter onbekend)', summary)
+                reports = self.fresh_state().reported
+                self.assertIn('accu-1: geen meterwaarde, accu vastgehouden op 0 W', reports)
+                self.assertIsNone(fake.posts[0][1]['meting']['meter']['net_w'])
+                if broken.error:
+                    self.assertIn('meter niet uitgelezen: P1 meter not reachable', reports)
+
+    def test_one_battery_failing_does_not_stop_the_other(self):  # Review Focus 2
+        self.b1.error = DriverError('battery did not answer ES.GetStatus in time')
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        summary = self.cycle(fake)
+        self.assertEqual(self.b2.powers, [-800])
+        accus = fake.posts[0][1]['meting']['accus']
+        self.assertEqual(accus[0]['naam'], 'accu-1')
+        self.assertIsNone(accus[0]['soc'])  # unknown values pass through as None
+        reports = self.fresh_state().reported
+        self.assertIn('accu-1 niet uitgelezen: battery did not answer ES.GetStatus in time', reports)
+        self.assertIn('accu-2 ONTLADEN', summary)
+
+    def test_one_battery_command_failing_does_not_stop_the_other(self):  # Review Focus 2
+        self.b1.power_error = DriverError('battery refused ES.SetMode')
+        self.b2.error = RuntimeError('a bug in a driver')  # not even a DriverError
+        self.state.previous = {'accu-1': 'AUTO'}
+        summary = self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertIn('accu-1 MISLUKT', summary)
+        self.assertEqual(self.b2.powers, [-800])
+        stored = self.fresh_state()
+        self.assertEqual(stored.previous, {'accu-1': 'AUTO', 'accu-2': 'ONTLADEN'})  # the failed one is unchanged
+        self.assertIn('accu-1 aansturen mislukt: battery refused ES.SetMode', stored.reported)
+
+    def test_container_down_uses_the_cached_plan_also_after_a_restart(self):  # Review Focus 3
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), now=datetime(2026, 12, 9, 9, 16, tzinfo=UTC))
+        self.b1.powers.clear()
+        self.b2.powers.clear()
+        restarted = self.fresh_state()
+        down = FakeContainer()
+        summary = self.cycle(down, state=restarted)
+        self.assertIn('| cached plan of 09:16 UTC |', summary)
+        self.assertEqual(self.b1.powers, [2500])  # cached command: the battery's max_w from the config
+        self.assertEqual(self.b2.powers, [-2500])
+        self.assertIn(
+            'container niet gebruikt (connection to the container refused), verder met het bewaarde plan',
+            self.fresh_state().reported,
+        )
+
+    def test_container_down_without_plan_follows_the_house(self):  # Review Focus 3
+        self.meter.reading = meter(net_w=1000)
+        summary = self.cycle(FakeContainer())
+        self.assertIn('| fallback AUTO |', summary)
+        self.assertEqual(self.b1.powers, [-450])  # 1000 W * 0.9 shared by two batteries, delivering
+        self.assertEqual(self.b2.powers, [-450])
+
+    def test_old_cache_is_not_used(self):
+        self.state.cache = {'t_ms': NOW_MS - 121 * 60000, 'answer': answer()}
+        self.assertIn('| fallback AUTO |', self.cycle(FakeContainer()))
+
+    def test_invalid_answer_falls_back(self):
+        for bad in ({'v': 2, 'opdrachten': [], 'plan': []}, {'v': 1, 'opdrachten': []}, ValueError('weird')):
+            with self.subTest(bad=bad):
+                self.assertIn('| fallback AUTO |', self.cycle(FakeContainer({'/api/v1/stap': bad})))
+
+    def test_clock_error_is_reported_readably_and_still_falls_back(self):  # Review Focus 4
+        fake = FakeContainer({'/api/v1/stap': ContainerError(CLOCK_MESSAGE, 400)})
+        summary = self.cycle(fake)
+        self.assertIn('fallback AUTO', summary)
+        reports = self.fresh_state().reported
+        self.assertTrue(any(CLOCK_MESSAGE in r for r in reports), reports)
+        self.assertTrue(any(CLOCK_MESSAGE in line for line in self.logs.lines))
+        self.assertEqual(self.fresh_state().last_report['text'], next(r for r in reports if CLOCK_MESSAGE in r))
+
+    def test_reports_are_deduplicated_for_six_hours(self):
+        self.meter.error = DriverError('P1 meter not reachable')
+        auto = answer(opdrachten=[])
+        self.cycle(FakeContainer({'/api/v1/stap': auto}))
+        count = sum('meter niet uitgelezen' in line for line in self.logs.lines)
+        self.cycle(FakeContainer({'/api/v1/stap': auto}), now=NOW + timedelta(hours=1))
+        self.assertEqual(sum('meter niet uitgelezen' in line for line in self.logs.lines), count)
+        self.assertEqual(self.state.last_report['t'], '2026-12-09T10:31:05.000Z')  # the last one is always kept
+        self.cycle(FakeContainer({'/api/v1/stap': auto}), now=NOW + timedelta(hours=7))
+        self.assertGreater(sum('meter niet uitgelezen' in line for line in self.logs.lines), count)
+
+    def test_trial_reports_are_logged_but_not_stored(self):
+        self.meter.error = DriverError('P1 meter not reachable')
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
+        lines = self.logs.lines
+        self.assertTrue(any('trial, not stored' in line and 'meter niet uitgelezen' in line for line in lines))
+        self.assertEqual((self.state.reported, self.state.last_report), ({}, None))
+
+    def test_state_save_failure_is_logged_not_fatal(self):
+        with unittest.mock.patch.object(State, 'save', side_effect=OSError('read-only file system')):
+            summary = self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertIn('accu-1 LADEN', summary)
+        self.assertTrue(any('read-only file system' in line for line in self.logs.lines))
+
+    def test_limits_come_from_the_container(self):
+        config = bridge_config()
+        config['max_w']['accu-1'] = 1000
+        config['min']['accu-2'] = 70
+        self.b2.reading = battery(65)
+        summary = self.cycle(FakeContainer({'/api/v1/stap': answer()}), config=config)
+        self.assertEqual(self.b1.powers, [1000])
+        self.assertEqual(self.b2.powers, [0])
+        self.assertIn('accu-2 VASTHOUDEN (reserve 70%)', summary)
+
+    def test_battery_without_limits_is_skipped_and_reported(self):
+        config = bridge_config()
+        del config['max_w']['accu-2']
+        summary = self.cycle(FakeContainer({'/api/v1/stap': answer()}), config=config)
+        self.assertEqual((self.b1.powers, self.b2.powers), ([2000], []))
+        self.assertNotIn('accu-2', summary.split(' | ')[-1])
+        self.assertTrue(any('accu-2' in r and 'profiel' in r for r in self.fresh_state().reported))
+
+    def test_native_method_is_refused(self):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        summary = self.cycle(fake, config=bridge_config(methode='native'))
+        self.assertIn('native AUTO is not available in the bridge', summary)
+        self.assertEqual((fake.posts, self.b1.powers, self.b2.powers), ([], [], []))
+        with self.assertRaises(runner.ConfigError) as ctx:
+            runner.battery_configs(bridge_config(method='native'))
+        self.assertIn('accu-1', str(ctx.exception))
+
+    def test_no_configuration_does_nothing(self):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        for config in ({'config': None, 'min': {}, 'max_w': {}}, {'config': {'meter': None, 'zon': [], 'accus': []}}):
+            with self.subTest(config=config):
+                summary = runner.run_cycle(
+                    mode='step',
+                    container=fake,
+                    state=self.state,
+                    drivers={},
+                    config=config,
+                    now=NOW,
+                    live=True,
+                    version='9.9',
+                )
+                self.assertIn('no batteries configured', summary)
+        self.assertEqual(fake.posts, [])
+
+
+class Status(Base):
+    def test_no_change_touches_no_device(self):
+        fake = FakeContainer({'/api/v1/status': {'opdrachten': None}})
+        summary = self.cycle(fake, mode='status')
+        self.assertEqual(summary, 'Status 09:31 UTC | no change')
+        self.assertEqual((self.meter.reads, self.b1.reads, self.b1.powers), (0, 0, []))
+        path, body = fake.posts[0]
+        self.assertEqual((path, body['koppeling']), ('/api/v1/status', 'bridge 9.9'))
+        self.assertEqual(body['t'], '2026-12-09T09:31:05.000Z')
+        self.assertNotIn('override', body)
+
+    def test_container_down_leaves_the_fallback_to_the_quarter(self):
+        summary = self.cycle(FakeContainer(), mode='status')
+        self.assertIn('container not reachable (connection to the container refused)', summary)
+        self.assertEqual((self.meter.reads, self.b1.powers), (0, []))
+
+    def test_changed_commands_are_carried_out(self):
+        self.state.cache = {'t_ms': NOW_MS - 60000, 'answer': answer()}
+        status = {'opdrachten': [{'naam': n, 'actie': 'VASTHOUDEN', 'vermogen_w': 0} for n in NAMES]}
+        summary = self.cycle(FakeContainer({'/api/v1/status': status}), mode='status')
+        self.assertEqual((self.b1.powers, self.b2.powers), ([0], [0]))
+        self.assertIn('| LIVE | container, gewijzigde sturing | accu-1 VASTHOUDEN', summary)
+        stored = self.fresh_state()
+        self.assertEqual(stored.previous, {'accu-1': 'VASTHOUDEN', 'accu-2': 'VASTHOUDEN'})
+        self.assertEqual(stored.cache['answer'], answer())  # a status answer is no plan to fall back on
+
+
+class Drivers(Base):
+    def test_build_drivers_isolates_a_bad_driver(self):
+        class Good(FakeDriver):
+            def __init__(self, settings):
+                super().__init__(meter())
+
+        with unittest.mock.patch.dict(REGISTRY, {'fake': Good}):
+            config = bridge_config()
+            config['config']['accus'][1]['driver'] = 'gone'
+            built = runner.build_drivers(config)
+        self.assertIsInstance(built['meter'], Good)
+        self.assertIsInstance(built['accus']['accu-1'], Good)
+        with self.assertRaises(DriverError) as ctx:
+            built['accus']['accu-2'].read()
+        self.assertIn('unknown driver: gone', str(ctx.exception))
+        with self.assertRaises(DriverError):
+            built['accus']['accu-2'].set_power(0)
+        self.assertEqual(runner.build_drivers(None), {'meter': None, 'zon': {}, 'accus': {}})
+
+
+class Loop(Base):
+    def make(self, fake, live=False):
+        return entry.Bridge(fake, self.state, live=live, version='9.9', make_drivers=lambda config: self.drivers())
+
+    def test_step_at_start_and_once_per_quarter_status_every_minute(self):
+        fake = FakeContainer(
+            {
+                '/api/v1/bridge': bridge_config(),
+                '/api/v1/stap': answer(),
+                '/api/v1/status': {'opdrachten': None},
+            }
+        )
+        bridge = self.make(fake)
+        times = [NOW + timedelta(minutes=m) for m in range(0, 16)]  # 09:31 .. 09:46
+        for t in times:
+            bridge.tick(t)
+        paths = [p for p, _ in fake.posts]
+        self.assertEqual(paths[0], '/api/v1/stap')  # at start
+        steps = [times[i] for i, p in enumerate(paths) if p == '/api/v1/stap']
+        self.assertEqual([s.strftime('%H:%M') for s in steps], ['09:31', '09:45'])
+        self.assertEqual(paths.count('/api/v1/status'), 14)
+        self.assertEqual(fake.gets, ['/api/v1/bridge'] * 16)  # config refetched every minute
+
+    def test_config_kept_in_state_when_the_container_is_down(self):
+        self.state.config = bridge_config()
+        self.state.save()
+        state = self.fresh_state()
+        fake = FakeContainer()
+        bridge = entry.Bridge(fake, state, live=False, version='9.9', make_drivers=lambda config: self.drivers())
+        summary = bridge.tick(NOW)
+        self.assertIn('fallback AUTO', summary)
+        self.assertEqual(self.fresh_state().config, bridge_config())
+
+    def test_new_config_is_stored_and_drivers_rebuilt_only_on_change(self):
+        built = []
+
+        def make_drivers(config):
+            built.append(config)
+            return self.drivers()
+
+        fake = FakeContainer({'/api/v1/bridge': bridge_config(), '/api/v1/status': {'opdrachten': None}})
+        bridge = entry.Bridge(fake, self.state, live=False, version='9.9', make_drivers=make_drivers)
+        bridge.tick(NOW)
+        bridge.tick(NOW + timedelta(minutes=1))
+        self.assertEqual(len(built), 1)
+        self.assertEqual(self.fresh_state().config, bridge_config())
+        fake.routes['/api/v1/bridge'] = {'unexpected': True}  # a malformed answer keeps what we have
+        bridge.tick(NOW + timedelta(minutes=2))
+        self.assertEqual(len(built), 1)
+        changed = bridge_config()
+        changed['max_w']['accu-1'] = 1200
+        fake.routes['/api/v1/bridge'] = changed
+        bridge.tick(NOW + timedelta(minutes=3))
+        self.assertEqual(len(built), 2)
+
+    def test_a_crashing_cycle_does_not_stop_the_loop(self):
+        bridge = self.make(FakeContainer({'/api/v1/bridge': bridge_config()}))
+        with unittest.mock.patch.object(runner, 'run_cycle', side_effect=RuntimeError('boom')):
+            self.assertIsNone(bridge.tick(NOW))
+        self.assertTrue(any('boom' in line for line in self.logs.lines))
+
+    def test_wake_is_just_after_the_next_minute(self):
+        self.assertAlmostEqual(entry.seconds_to_next_tick(NOW), 55.5)
+        self.assertAlmostEqual(entry.seconds_to_next_tick(NOW.replace(second=59, microsecond=900000)), 0.6)
+
+    def test_run_stops_on_the_event(self):
+        stop = threading.Event()
+        clock = [NOW]
+        waits = []
+        ticks = []
+
+        class Fake:
+            def tick(self, now):
+                ticks.append(now)
+
+        def wait(seconds):
+            waits.append(seconds)
+            clock[0] += timedelta(seconds=seconds)
+            if len(waits) == 3:
+                stop.set()
+            return stop.is_set()
+
+        entry.run(Fake(), wait, lambda: clock[0])
+        self.assertEqual(len(ticks), 3)
+        self.assertEqual(waits[0], 55.5)
+
+    def test_main_needs_url_and_token_and_never_logs_the_token(self):
+        out = io.StringIO()
+        with redirect_stdout(out), unittest.mock.patch.dict(os.environ, {'BRIDGE_URL': '', 'BRIDGE_TOKEN': ''}):
+            self.assertEqual(entry.main([]), 2)
+        self.assertIn('BRIDGE_URL', out.getvalue())
+        env = {
+            'BRIDGE_URL': 'http://127.0.0.1:9',
+            'BRIDGE_TOKEN': 'very-secret-token',
+            'BRIDGE_LIVE': 'yes',  # anything but '1' is trial
+            'BRIDGE_STATE': self.path,
+        }
+        out = io.StringIO()
+        seen = {}
+
+        def fake_run(bridge, wait, clock=None):
+            seen['live'] = bridge.live
+            bridge.tick(NOW)
+
+        with (
+            redirect_stdout(out),
+            unittest.mock.patch.dict(os.environ, env),
+            unittest.mock.patch.object(entry, 'run', fake_run),
+            unittest.mock.patch.object(entry.signal, 'signal') as sig,
+        ):
+            self.assertEqual(entry.main([]), 0)
+        self.assertFalse(seen['live'])
+        self.assertEqual({c.args[0] for c in sig.call_args_list}, {entry.signal.SIGTERM, entry.signal.SIGINT})
+        text = out.getvalue()
+        self.assertIn('trial', text)
+        self.assertNotIn('very-secret-token', text)
+
+
+class Version(unittest.TestCase):
+    def test_version_comes_from_the_planner(self):
+        self.assertEqual(__version__, planner_version)
+
+
+class StateFields(Base):
+    def test_steer_and_reports_survive_a_restart(self):
+        self.state.steer = False
+        self.state.reported = {'x': NOW_MS}
+        self.state.last_report = {'t': '2026-12-09T09:31:05.000Z', 'text': 'x'}
+        self.state.save()
+        other = self.fresh_state()
+        self.assertEqual(
+            (other.steer, other.reported, other.last_report), (False, {'x': NOW_MS}, self.state.last_report)
+        )
+
+    def test_wrong_types_are_dropped(self):
+        with open(self.path, 'w', encoding='utf-8') as f:
+            json.dump({'steer': 'nee', 'reported': {'a': 'x', 'b': True, 'c': 5}, 'last_report': {'t': 1}}, f)
+        other = self.fresh_state()
+        self.assertEqual((other.steer, other.reported, other.last_report), (None, {'c': 5}, None))
+
+
+class FakeBattery(Driver):
+    """Registered as a driver for the smoke test only; records what the runner commanded, per name."""
+
+    ROLE = 'battery'
+    powers: dict = {}
+
+    def read(self):
+        return {**battery(70), 'silent_s': None}
+
+    def set_power(self, watt):
+        FakeBattery.powers.setdefault(self.settings['host'], []).append(watt)
+
+
+class FakeMeter(Driver):
+    ROLE = 'meter'
+
+    def read(self):
+        return meter(net_w=800, phases=(4, 3, 2))
+
+
+class QuickServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):  # HTTPServer.server_bind calls socket.getfqdn(), which can take seconds
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()[:2]
+        self.server_name, self.server_port = self.server_address
+
+
+class Smoke(test_control.ServerCase, Base):
+    """A full cycle against the real container: configuration over GET /api/v1/bridge, a real /api/v1/stap."""
+
+    @classmethod
+    def setUpClass(cls):
+        storage.init_db()
+        cls.httpd = QuickServer(('127.0.0.1', 0), server.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.thread.join()
+
+    def clean(self):
+        with storage.db() as con:
+            con.execute(
+                "DELETE FROM kv WHERE k IN ('bridge_config', 'steer', 'override', 'homey_override', 'control_pending',"
+                " 'strategy', 'last_measurement')"
+            )
+
+    def setUp(self):
+        Base.setUp(self)
+        fixture = fa.load('winter_avondpiek_middag')
+        self.prepare(fixture)
+        self.clean()
+        self.addCleanup(self.clean)
+        self.now_ms = fa.parse_iso(fixture['invoer']['nu'])
+        self.now = datetime.fromtimestamp(self.now_ms / 1000, UTC)
+        with storage.db() as con:
+            storage.kv_zet(
+                con,
+                'bridge_config',
+                {
+                    'meter': {'driver': 'smoke_meter', 'settings': {}},
+                    'zon': [],
+                    'accus': [
+                        {'naam': n, 'driver': 'smoke_battery', 'settings': {'host': n}, 'max_w': None} for n in NAMES
+                    ],
+                },
+            )
+        FakeBattery.powers = {}
+        patches = [
+            unittest.mock.patch.dict(REGISTRY, {'smoke_battery': FakeBattery, 'smoke_meter': FakeMeter}),
+            unittest.mock.patch.object(control, '_now_ms', return_value=self.now_ms),
+            test_control.offline(),
+            unittest.mock.patch.object(test_control.sources.log, 'warning'),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.container = Container(f'http://127.0.0.1:{self.httpd.server_address[1]}', 'test', timeout=10)
+
+    def full_cycle(self, live):
+        config = self.container.get('/api/v1/bridge')
+        self.assertEqual(sorted(config['max_w']), NAMES)
+        return runner.run_cycle(
+            mode='step',
+            container=self.container,
+            state=self.state,
+            drivers=runner.build_drivers(config),
+            config=config,
+            now=self.now,
+            live=live,
+            version=__version__,
+        )
+
+    def test_live_step_reaches_the_container_and_the_batteries(self):
+        summary = self.full_cycle(live=True)
+        self.assertIn('| LIVE | container |', summary)
+        with storage.db() as con:
+            stored = storage.kv_lees(con, 'last_measurement')[0]
+        self.assertEqual(stored['meting']['meter']['net_w'], 800)
+        self.assertEqual(sorted(FakeBattery.powers), NAMES)
+        self.assertEqual(self.fresh_state().cache['t_ms'], self.now_ms)
+        for name in NAMES:
+            self.assertEqual(len(FakeBattery.powers[name]), 1)
+            self.assertIn(f'{name} ', summary)
+
+    def test_trial_step_reaches_the_container_but_no_battery(self):
+        summary = self.full_cycle(live=False)
+        self.assertIn('| PROEF, niets aangestuurd | container |', summary)
+        with storage.db() as con:
+            self.assertIsNotNone(storage.kv_lees(con, 'last_measurement')[0])
+        self.assertEqual(FakeBattery.powers, {})
+        self.assertIsNone(self.fresh_state().cache)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,295 @@
+"""One cycle of the bridge: a port of sections 1 to 5 of homey/Accu-Uitvoerder.js.
+
+``run_cycle(mode='step')`` runs every quarter: measure every device (each on its own, a failure only makes its values
+None), ask the container (``/api/v1/stap``), fall back to the cached plan or AUTO when that fails, check the answer
+against the safety rules and command each battery on its own. ``mode='status'`` runs every minute: it only touches
+the devices when the container has new commands (strategy or override changed in the dashboard).
+
+Trial (``live=False``, or the dashboard's ``sturen: false``) measures, asks and decides but commands nothing and
+stores nothing a live cycle would (last actions, cached answer, reports), as the Homey script. Reports are Dutch, as
+the Homey notifications; each text is shown at most once per 6 hours.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+
+from bridge import protocol, safety
+from bridge.drivers import Driver, DriverError, make, number
+
+log = logging.getLogger('bridge')
+
+QUARTER_MS = 15 * 60000
+REPORT_REPEAT_MS = 6 * 3600 * 1000
+NO_STEER = ' (proef: dashboard staat op niet sturen)'
+
+
+class ConfigError(Exception):
+    """The configuration cannot be used; the message is readable."""
+
+
+class _Broken(Driver):
+    """Stands in for a device whose driver could not be built: every call fails with the reason."""
+
+    def __init__(self, reason: str):
+        super().__init__({})
+        self.reason = reason
+
+    def read(self) -> dict:
+        raise DriverError(self.reason)
+
+    def set_power(self, watt: int) -> None:
+        raise DriverError(self.reason)
+
+
+def _build(item: dict) -> Driver:
+    try:
+        return make(item.get('driver'), item.get('settings') or {})
+    except Exception as e:  # noqa: BLE001 - a bad device must not take the others down
+        return _Broken(str(e) or type(e).__name__)
+
+
+def build_drivers(config: dict | None) -> dict:
+    """``{'meter': Driver|None, 'zon': {name: Driver}, 'accus': {name: Driver}}`` from a ``GET /api/v1/bridge``
+    answer. A driver that cannot be built fails on every call instead, so only that device is lost."""
+    devices = (config or {}).get('config') or {}
+    meter = devices.get('meter')
+    return {
+        'meter': _build(meter) if isinstance(meter, dict) else None,
+        'zon': {z['naam']: _build(z) for z in devices.get('zon') or [] if isinstance(z, dict) and 'naam' in z},
+        'accus': {a['naam']: _build(a) for a in devices.get('accus') or [] if isinstance(a, dict) and 'naam' in a},
+    }
+
+
+def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[str]]:
+    """The batteries to command, and a report per configured battery that has no limits in the container.
+
+    The bridge always uses method 'follow' (AUTO done by the bridge in passive mode): a battery's own AUTO cannot be
+    carried out, so a 'native' method is refused with ConfigError. Reserve and power limit come from the container
+    (the household profile), never from defaults here."""
+    config = config or {}
+    minimum, limit = config.get('min') or {}, config.get('max_w') or {}
+    out, problems = [], []
+    for item in ((config.get('config') or {}).get('accus')) or []:
+        if not isinstance(item, dict) or not isinstance(item.get('naam'), str):
+            continue
+        name = item['naam']
+        method = item.get('method', item.get('methode', 'follow'))
+        if method != 'follow':
+            raise ConfigError(f'{name}: native AUTO is not available in the bridge, only method follow ({method!r})')
+        min_pct, max_w = number(minimum.get(name)), number(limit.get(name))
+        if min_pct is None or max_w is None or max_w <= 0:
+            problems.append(f'{name}: staat niet (meer) in het profiel van de container, niet aangestuurd')
+            continue
+        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow'))
+    return out, problems
+
+
+def quarter_of(now: datetime) -> str:
+    ms = _ms(now)
+    return datetime.fromtimestamp(ms // QUARTER_MS * QUARTER_MS / 1000, UTC).strftime('%Y-%m-%dT%H:%M')
+
+
+def _utc(now: datetime) -> datetime:
+    return now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+
+
+def _ms(now: datetime) -> int:
+    return int(_utc(now).timestamp() * 1000)
+
+
+def _read(driver: Driver | None, role_keys: tuple[str, ...]) -> tuple[dict, str | None]:
+    """A reading with every key present (unknown = None), and the error text when the device failed."""
+    empty = dict.fromkeys(role_keys)
+    if driver is None:
+        return empty, None
+    try:
+        raw = driver.read()
+    except Exception as e:  # noqa: BLE001 - one device failing never stops the cycle
+        return empty, str(e) or type(e).__name__
+    if not isinstance(raw, dict):
+        return empty, 'device gave no reading'
+    return {k: number(raw.get(k)) if k != 'phases_a' else raw.get(k) for k in role_keys}, None
+
+
+def _phases(value) -> list:
+    if not isinstance(value, (list, tuple)):
+        return [None, None, None]
+    return [number(x) for x in value]
+
+
+class _Cycle:
+    def __init__(self, state, now: datetime, live: bool):
+        self.state, self.now, self.live = state, _utc(now), live
+        self.now_ms = _ms(now)
+
+    def report(self, text: str) -> None:
+        """Like report() in the Homey script: trial only logs; live keeps the last report and shows each text at
+        most once per 6 hours."""
+        if not self.live:
+            log.info('report (trial, not stored): %s', text)
+            return
+        self.state.last_report = {'t': protocol.iso(self.now), 'text': text}
+        reported = {k: t for k, t in self.state.reported.items() if 0 <= self.now_ms - t <= REPORT_REPEAT_MS}
+        if text not in reported:
+            reported[text] = self.now_ms
+            log.warning('report: %s', text)
+        self.state.reported = reported
+
+
+def _save(state) -> None:
+    try:
+        state.save()
+    except (OSError, TypeError, ValueError) as e:
+        log.error('bridge state not saved (%s): %s', state.path, e)
+
+
+def run_cycle(
+    *, mode: str, container, state, drivers: dict, config: dict, now: datetime, live: bool, version: str
+) -> str:
+    """One status or step cycle; returns the one-line summary (also logged)."""
+    if mode not in ('step', 'status'):
+        raise ValueError(f'unknown mode {mode!r}')
+    cycle = _Cycle(state, now, live)
+    quarter = quarter_of(now)
+    try:
+        batteries, problems = battery_configs(config)
+    except ConfigError as e:
+        cycle.report(str(e))
+        _save(state)
+        return _log(f'Bridge {quarter} UTC | configuration refused: {e}')
+    if not batteries and not problems:
+        return _log(f'Bridge {quarter} UTC | no batteries configured, set up the devices in the dashboard')
+
+    if mode == 'status':
+        try:
+            changed = container.post('/api/v1/status', protocol.status_request(cycle.now, version, None))
+        except Exception as e:  # noqa: BLE001 - the quarter step takes care of the fallback
+            return _log(f'Status: container not reachable ({e}); the quarter step handles the fallback')
+        if not isinstance(changed, dict) or not isinstance(changed.get('opdrachten'), list):
+            return _log(f'Status {cycle.now.strftime("%H:%M")} UTC | no change')
+
+    for text in problems:
+        cycle.report(text)
+
+    # ---------- 1. measure ----------
+    meter, meter_error = _read(drivers.get('meter'), ('net_w', 'phases_a', 'import_kwh', 'export_kwh'))
+    if meter_error:
+        cycle.report(f'meter niet uitgelezen: {meter_error}')
+    phases = _phases(meter['phases_a'])
+    solar = []
+    for name, driver in (drivers.get('zon') or {}).items():
+        reading, error = _read(driver, ('w',))
+        if error:
+            log.warning('solar %s not read: %s', name, error)
+        solar.append({'naam': name, 'w': reading['w']})
+    previous = {k: v for k, v in state.previous.items() if v in safety.ACTIONS}
+    measured = []
+    for cfg in batteries:
+        reading, error = _read(
+            (drivers.get('accus') or {}).get(cfg.name),
+            ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh'),
+        )
+        if error:
+            cycle.report(f'{cfg.name} niet uitgelezen: {error}')
+        measured.append((cfg, reading))
+    measurement = {
+        'meter': {
+            'net_w': meter['net_w'],
+            'afname_kwh': meter['import_kwh'],
+            'teruglevering_kwh': meter['export_kwh'],
+            'fasen_a': phases,
+        },
+        'zon': solar,
+        'accus': [
+            {
+                'naam': cfg.name,
+                'soc': r['soc'],
+                'w': r['w'],
+                'noodstroom_w': r['noodstroom_w'],
+                'temp': r['temp'],
+                'stil_s': r['silent_s'],
+                'geladen_kwh': r['geladen_kwh'],
+                'ontladen_kwh': r['ontladen_kwh'],
+                'laatste_opdracht': previous.get(cfg.name),
+            }
+            for cfg, r in measured
+        ],
+    }
+
+    # ---------- 2. ask ----------
+    names = [cfg.name for cfg in batteries]
+    answer = None
+    if mode == 'status':
+        answer = {'opdrachten': changed['opdrachten'], 'plan': None}
+        source = 'container, gewijzigde sturing'
+    else:
+        source = 'container'
+        history = {'accu_log': []} if cycle.now.minute < 15 else None  # once an hour; the bridge keeps no log yet
+        try:
+            answer = container.post(
+                '/api/v1/stap', protocol.step_request(cycle.now, quarter, measurement, version, history)
+            )
+            if not protocol.valid_answer(answer, cycle.now):
+                raise protocol.ContainerError('unexpected answer from the container')
+            state.steer = answer['sturen'] if isinstance(answer.get('sturen'), bool) else None
+            if live:
+                state.cache = {'t_ms': cycle.now_ms, 'answer': answer}
+        except Exception as e:  # noqa: BLE001 - whatever went wrong, the batteries get the fallback
+            log.warning('container not used: %s', e)
+            answer, source = protocol.fallback_answer(
+                state, names, quarter, cycle.now_ms, {cfg.name: cfg.max_w for cfg in batteries}
+            )
+            tail = "accu's op AUTO (volgen het huis)" if answer['plan'] is None else 'verder met het bewaarde plan'
+            cycle.report(f'container niet gebruikt ({e}), {tail}')
+
+    # ---------- 3. check ----------
+    # The dashboard's "do not steer" holds until a step answer says otherwise, also for a status change or a
+    # fallback (their answers do not carry the flag); a deliberate step beyond the Homey script.
+    steer = answer.get('sturen') if isinstance(answer.get('sturen'), bool) else state.steer
+    if steer is False and cycle.live:
+        cycle.live = False
+        source += NO_STEER
+    decision = safety.decide(
+        now_minute=cycle.now.minute,
+        quarter=quarter,
+        net_w=meter['net_w'],
+        phases_a=phases,
+        batteries=[
+            (cfg, safety.BatteryNow(r['soc'], r['w'], r['temp'], r['silent_s']), previous.get(cfg.name))
+            for cfg, r in measured
+        ],
+        answer=answer,
+    )
+    for text in decision.reports:
+        cycle.report(text)
+
+    # ---------- 4. execute: every battery on its own ----------
+    commands = {c.name: c for c in decision.commands}
+    done = []
+    for cfg in batteries:
+        command = commands.get(cfg.name)
+        if command is None:  # only a 'native' battery skips a step, and the bridge has none
+            continue
+        try:
+            if command.kind != 'power':
+                raise DriverError(f'command {command.kind} is not available in the bridge')
+            if cycle.live:
+                (drivers.get('accus') or {}).get(cfg.name, _Broken('no driver')).set_power(command.power_w)
+            previous[cfg.name] = command.action
+            done.append(f'{cfg.name} {command.action}{command.note}')
+        except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
+            done.append(f'{cfg.name} MISLUKT')
+            cycle.report(f'{cfg.name} aansturen mislukt: {e}')
+    if cycle.live:
+        state.previous = previous
+
+    _save(state)
+    mode_text = 'LIVE' if cycle.live else 'PROEF, niets aangestuurd'
+    return _log(f'Bridge {quarter} UTC | {mode_text} | {source} | {", ".join(done)}')
+
+
+def _log(summary: str) -> str:
+    log.info('%s', summary)
+    return summary

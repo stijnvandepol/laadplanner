@@ -1,7 +1,9 @@
 """The bridge state file: what must survive a restart.
 
 ``previous`` is the last action per battery (for the "not delivering" check), ``cache`` the last step answer with its
-receive time (for the fallback) and ``config`` the last device configuration fetched from the container. The file is
+receive time (for the fallback), ``config`` the last device configuration fetched from the container, ``steer`` the
+last ``sturen`` flag of the dashboard (None = not set), ``reported`` the reports already shown with their time in ms
+(each text at most once per 6 hours) and ``last_report`` the most recent report ``{'t', 'text'}``. The file is
 written atomically (temp file in the same directory, then ``os.replace``) and may hold device passwords, so it is
 created with mode 0600. A missing or corrupt file gives an empty state, never an exception.
 """
@@ -22,11 +24,17 @@ class State:
         self.previous: dict[str, str] = {}
         self.cache: dict | None = None  # {'t_ms': int, 'answer': dict}
         self.config: dict | None = None
+        self.steer: bool | None = None
+        self.reported: dict[str, int] = {}
+        self.last_report: dict | None = None
 
     def _reset(self) -> None:
         self.previous = {}
         self.cache = None
         self.config = None
+        self.steer = None
+        self.reported = {}
+        self.last_report = None
 
     def load(self) -> None:
         self._reset()
@@ -51,10 +59,29 @@ class State:
         config = data.get('config')
         if isinstance(config, dict):
             self.config = config
+        if isinstance(data.get('steer'), bool):
+            self.steer = data['steer']
+        reported = data.get('reported')
+        if isinstance(reported, dict):
+            self.reported = {
+                k: v
+                for k, v in reported.items()
+                if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+            }
+        last = data.get('last_report')
+        if isinstance(last, dict) and isinstance(last.get('t'), str) and isinstance(last.get('text'), str):
+            self.last_report = {'t': last['t'], 'text': last['text']}
 
     def save(self) -> None:
         directory = os.path.dirname(os.path.abspath(self.path))
-        data = {'previous': self.previous, 'cache': self.cache, 'config': self.config}
+        data = {
+            'previous': self.previous,
+            'cache': self.cache,
+            'config': self.config,
+            'steer': self.steer,
+            'reported': self.reported,
+            'last_report': self.last_report,
+        }
         fd, tmp = tempfile.mkstemp(dir=directory, prefix='.bridge-state-', suffix='.tmp')
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
