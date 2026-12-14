@@ -13,6 +13,9 @@ real hardware yet.
 
 from __future__ import annotations
 
+import math
+import urllib.request
+
 TIMEOUT_S = 5.0
 
 ROLES = ('meter', 'solar', 'battery')
@@ -27,6 +30,45 @@ READ_KEYS = {
 
 class DriverError(Exception):
     """A device could not be read or commanded; the message is human readable."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise DriverError(f'device answered with a redirect to {newurl}; redirects are not followed')
+
+
+# One opener for all LAN devices: never follows redirects (no hops to other hosts or schemes)
+# and ignores proxy environment variables.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+def number(value):
+    """A finite int/float, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def to_watt(watt) -> int:
+    """Whole watts from a number; DriverError for NaN, infinity or anything non-numeric."""
+    if isinstance(watt, bool) or not isinstance(watt, (int, float)) or not math.isfinite(watt):
+        raise DriverError('power must be a finite number')
+    return int(watt)
+
+
+def dig(data, path: str):
+    """Follow a dotted path through dicts and lists (numeric list indexes allowed); None when absent."""
+    cur = data
+    for part in str(path).split('.'):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, list) and part.isascii() and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
 
 
 class Driver:

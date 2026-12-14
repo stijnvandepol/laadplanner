@@ -10,16 +10,8 @@ NOT VERIFIED ON HARDWARE (TESTED = False).
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.request
 
-from . import TIMEOUT_S, Driver, DriverError, field
-
-
-def number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return value
+from . import OPENER, TIMEOUT_S, Driver, DriverError, field, number
 
 
 class HomeWizardP1(Driver):
@@ -29,7 +21,7 @@ class HomeWizardP1(Driver):
     def __init__(self, settings: dict):
         super().__init__(settings)
         host = str(self.settings.get('host') or '').strip()
-        if not host or '/' in host:
+        if not host or any(c in host for c in '/?#@') or any(c.isspace() for c in host):
             raise DriverError('homewizard_p1 needs a host (address or name, no path)')
         self.url = f'http://{host}/api/v1/data'
 
@@ -39,9 +31,9 @@ class HomeWizardP1(Driver):
 
     def read(self) -> dict:
         try:
-            with urllib.request.urlopen(self.url, timeout=TIMEOUT_S) as resp:
+            with OPENER.open(self.url, timeout=TIMEOUT_S) as resp:
                 data = json.loads(resp.read(1_000_000).decode('utf-8'))
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except (OSError, ValueError) as exc:
             raise DriverError(f'P1 meter not reachable: {exc}') from exc
         if not isinstance(data, dict):
             raise DriverError('P1 meter gave an unexpected answer')

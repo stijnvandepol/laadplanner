@@ -2,9 +2,13 @@
 
 import json
 import socket
+import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
 
 from bridge import drivers
 from bridge.drivers import (
@@ -36,9 +40,15 @@ class FakeHttp:
                 n = int(self.headers.get('Content-Length') or 0)
                 body = self.rfile.read(n).decode() if n else ''
                 outer.requests.append((self.command, self.path, body))
-                data = json.dumps(outer.routes.get(self.path, {})).encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
+                route = outer.routes.get(self.path, {})
+                status, headers = 200, {'Content-Type': 'application/json'}
+                if isinstance(route, tuple):  # (status, headers, raw body)
+                    status, headers, data = route[0], route[1], route[2]
+                else:
+                    data = json.dumps(route).encode()
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -105,7 +115,14 @@ class FakeMarstek:
             req = json.loads(raw)
             self.requests.append(req)
             rid = req['id'] + 1 if self.mode == 'wrong_id' else req['id']
-            out = json.dumps({'id': rid, 'src': 'fake', 'result': self._result(req)}).encode()
+            if self.mode == 'stale':  # an old reply (other id) arrives before the real one
+                self.sock.sendto(json.dumps({'id': req['id'] - 1, 'result': {'bat_soc': 1}}).encode(), addr)
+            if self.mode == 'garbage':
+                self.sock.sendto(b'\xff not json', addr)
+            body = {'id': rid, 'src': 'fake', 'result': self._result(req)}
+            if self.mode == 'error':
+                body = {'id': rid, 'error': {'code': -32601, 'message': 'Method not found'}}
+            out = json.dumps(body).encode()
             (self.other if self.mode == 'other_source' else self.sock).sendto(out, addr)
 
     def close(self):
@@ -158,7 +175,7 @@ class GenericHttpTest(unittest.TestCase):
     def settings(self, **kw):
         base = {
             'read_url': self.fake.url + '/state',
-            'json_paths': {'soc': 'data.soc', 'w': 'data.power', 'temp': 'data.list.0.t', 'x': 'data.nope'},
+            'json_paths': {'soc': 'data.soc', 'w': 'data.power', 'temp': 'data.list.0.t', 'silent_s': 'data.nope'},
             'write_url': self.fake.url + '/set',
             'write_method': 'POST',
             'write_body': '{"power": {watt}, "unit": "{unit}"}',
@@ -168,7 +185,7 @@ class GenericHttpTest(unittest.TestCase):
 
     def test_read_paths_and_unknowns(self):
         r = make('generic_http', self.settings()).read()
-        self.assertEqual((r['soc'], r['w'], r['temp'], r['x']), (40, -300, 7, None))
+        self.assertEqual((r['soc'], r['w'], r['temp'], r['silent_s']), (40, -300, 7, None))
         self.assertIsNone(r['silent_s'])
 
     def test_write_substitutes_integer_only(self):
@@ -241,6 +258,87 @@ class MarstekTest(unittest.TestCase):
         d = self.driver(fake)
         with unittest_timeout(0.5), self.assertRaises(DriverError):
             d.read()
+
+
+class HardeningTest(unittest.TestCase):
+    def test_redirects_are_refused(self):
+        other = FakeHttp({'/': {'soc': 1}})
+        self.addCleanup(other.close)
+        fake = FakeHttp({})
+        self.addCleanup(fake.close)
+        fake.routes['/ftp'] = (302, {'Location': 'ftp://127.0.0.1/x', 'Content-Length': '0'}, b'')
+        fake.routes['/host'] = (302, {'Location': other.url + '/', 'Content-Length': '0'}, b'')
+        for path in ('/ftp', '/host'):
+            d = make('generic_http', {'read_url': fake.url + path, 'json_paths': {'soc': 'soc'}})
+            with self.assertRaises(DriverError):
+                d.read()
+        self.assertEqual(other.requests, [])
+        p1 = make('homewizard_p1', {'host': fake.url[len('http://') :]})
+        fake.routes['/api/v1/data'] = (302, {'Location': other.url + '/', 'Content-Length': '0'}, b'')
+        with self.assertRaises(DriverError):
+            p1.read()
+        self.assertEqual(other.requests, [])
+
+    def test_http_500_and_non_json(self):
+        fake = FakeHttp(
+            {
+                '/500': (500, {'Content-Length': '2'}, b'no'),
+                '/text': (200, {'Content-Length': '5'}, b'hello'),
+                '/api/v1/data': (200, {'Content-Length': '5'}, b'hello'),
+            }
+        )
+        self.addCleanup(fake.close)
+        for path in ('/500', '/text'):
+            with self.assertRaises(DriverError):
+                make('generic_http', {'read_url': fake.url + path, 'json_paths': {'w': 'w'}}).read()
+        with self.assertRaises(DriverError):
+            make('homewizard_p1', {'host': fake.url[len('http://') :]}).read()
+
+    def test_dotted_path_digits_and_non_finite(self):
+        self.assertIsNone(drivers.dig({'a': [1]}, 'a.\u00b2'))
+        self.assertEqual(drivers.dig({'a': [5]}, 'a.0'), 5)
+        self.assertIsNone(drivers.number(float('nan')))
+        self.assertIsNone(drivers.number(float('inf')))
+        fake = FakeHttp({'/s': {'p': 1e999}})  # json.dumps writes Infinity
+        self.addCleanup(fake.close)
+        d = make('generic_http', {'read_url': fake.url + '/s', 'json_paths': {'w': 'p'}})
+        self.assertIsNone(d.read()['w'])
+
+    def test_bad_watt_values(self):
+        fake = FakeHttp({})
+        self.addCleanup(fake.close)
+        g = make('generic_http', {'read_url': fake.url + '/s', 'write_url': fake.url + '/w', 'write_body': '{watt}'})
+        m = FakeMarstek()
+        self.addCleanup(m.close)
+        b = make('marstek_udp', {'host': '127.0.0.1', 'port': m.port})
+        for bad in (float('nan'), float('inf'), -float('inf'), 'x', None, True):
+            for d in (g, b):
+                with self.assertRaises(DriverError):
+                    d.set_power(bad)
+        self.assertEqual(fake.requests, [])
+        self.assertEqual(m.requests, [])
+
+    def test_construction_checks(self):
+        with self.assertRaises(DriverError):
+            make('generic_http', {'read_url': 'http://127.0.0.1/x', 'json_paths': {'bogus': 'a'}})
+        with self.assertRaises(DriverError):
+            make('generic_http', {'read_url': 'http://127.0.0.1/x', 'role': 'meter', 'json_paths': {'soc': 'a'}})
+        for host in ('a/b', 'a?x', 'a#x', 'u@h', 'a b', ''):
+            with self.assertRaises(DriverError):
+                make('homewizard_p1', {'host': host})
+
+
+class MarstekHardeningTest(unittest.TestCase):
+    def test_stale_garbage_and_error_replies(self):
+        for mode in ('stale', 'garbage'):
+            fake = FakeMarstek(mode)
+            self.addCleanup(fake.close)
+            r = make('marstek_udp', {'host': '127.0.0.1', 'port': fake.port}).read()
+            self.assertEqual(r['soc'], 55, mode)
+        fake = FakeMarstek('error')
+        self.addCleanup(fake.close)
+        with self.assertRaises(DriverError):
+            make('marstek_udp', {'host': '127.0.0.1', 'port': fake.port}).read()
 
 
 class unittest_timeout:

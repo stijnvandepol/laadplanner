@@ -14,11 +14,10 @@ NOT VERIFIED ON HARDWARE (TESTED = False).
 from __future__ import annotations
 
 import json
-import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import READ_KEYS, ROLES, TIMEOUT_S, Driver, DriverError, field
+from . import OPENER, READ_KEYS, ROLES, TIMEOUT_S, Driver, DriverError, dig, field, number, to_watt
 
 
 def _check_url(url: str, what: str) -> str:
@@ -27,21 +26,6 @@ def _check_url(url: str, what: str) -> str:
     if parts.scheme not in ('http', 'https') or not parts.netloc:
         raise DriverError(f'{what} must be an http or https URL')
     return url
-
-
-def dig(data, path: str):
-    """Follow a dotted path through dicts and lists; None when absent."""
-    cur = data
-    for part in str(path).split('.'):
-        if isinstance(cur, dict):
-            cur = cur.get(part)
-        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
-            cur = cur[int(part)]
-        else:
-            return None
-        if cur is None:
-            return None
-    return cur
 
 
 class GenericHttp(Driver):
@@ -67,6 +51,9 @@ class GenericHttp(Driver):
         self.write_method = str(s.get('write_method') or 'POST').upper()
         if self.write_method not in ('POST', 'PUT', 'PATCH', 'GET'):
             raise DriverError('write_method must be POST, PUT, PATCH or GET')
+        unknown = sorted(set(self.json_paths) - set(READ_KEYS[self.ROLE]))
+        if unknown:
+            raise DriverError(f'json_paths names not valid for role {self.ROLE}: {", ".join(unknown)}')
         self.write_body = str(s.get('write_body') or '')
         if not self.read_url:
             raise DriverError('read_url is required')
@@ -89,9 +76,9 @@ class GenericHttp(Driver):
             kind = 'application/json' if body.lstrip()[:1] in ('{', '[') else 'text/plain'
             req.add_header('Content-Type', kind)
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+            with OPENER.open(req, timeout=TIMEOUT_S) as resp:
                 return resp.read(1_000_000)
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except (OSError, ValueError) as exc:
             raise DriverError(f'device not reachable: {exc}') from exc
 
     def read(self) -> dict:
@@ -102,13 +89,12 @@ class GenericHttp(Driver):
         out = {k: None for k in READ_KEYS[self.ROLE]}
         for name, path in self.json_paths.items():
             value = dig(doc, path)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                value = None
-            out[name] = value
+            out[name] = number(value)
         return out
 
     def set_power(self, watt: int) -> None:
         if not self.write_url:
             raise DriverError('no write_url configured')
-        body = self.write_body.replace('{watt}', str(int(watt))) if self.write_body else None
+        w = to_watt(watt)
+        body = self.write_body.replace('{watt}', str(w)) if self.write_body else None
         self._request(self.write_url, self.write_method, body)

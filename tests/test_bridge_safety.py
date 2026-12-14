@@ -2,8 +2,11 @@
 and the report texts."""
 
 import json
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
 
 from bridge.safety import BatteryCfg, BatteryNow, decide
 

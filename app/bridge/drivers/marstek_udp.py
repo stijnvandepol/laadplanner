@@ -31,15 +31,9 @@ import random
 import socket
 import time
 
-from . import TIMEOUT_S, Driver, DriverError, field
+from . import TIMEOUT_S, Driver, DriverError, field, number, to_watt
 
 COMMAND_SECONDS = 960  # passive command lifetime; same as the Homey script
-
-
-def number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return value
 
 
 class MarstekUdp(Driver):
@@ -126,7 +120,7 @@ class MarstekUdp(Driver):
         }
 
     def set_power(self, watt: int) -> None:
-        cfg = {'mode': 'Passive', 'passive_cfg': {'power': -int(watt), 'cd_time': COMMAND_SECONDS}}
+        cfg = {'mode': 'Passive', 'passive_cfg': {'power': -to_watt(watt), 'cd_time': COMMAND_SECONDS}}
         result = self._call('ES.SetMode', {'id': 0, 'config': cfg})
         if result.get('set_result') is not True:
             raise DriverError('battery did not accept the power command')
