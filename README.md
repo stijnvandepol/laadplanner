@@ -139,7 +139,8 @@ dashboard-only phase.
 
 1. In HomeyScript, open the script **Laadplanner** (copy from [`homey/referentie/Laadplanner.js`](homey/referentie/Laadplanner.js)
    and fill in your own device ids at the top).
-2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token (in the tab **Start**, or at `/api/v1/koppeling` behind the password; `DASHBOARD_TOKEN` in `.env` if you set one).
+2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token (in the tab
+   **Start**, or at `/api/v1/koppeling` behind the password; `DASHBOARD_TOKEN` in `.env` if you set one).
 3. Save. After the next quarter the dashboard fills; ten days of history arrive with the first run after the full hour.
 
 If the dashboard is unreachable, Homey shows "dashboard niet bereikbaar" on its timeline. Battery control continues:
@@ -227,12 +228,11 @@ With the container in control you can steer it yourself:
   [`docs/phone.md`](docs/phone.md) for what every number means.
 - **Nu**: battery levels, what they do, the price and the plan for 72 hours.
 - **Dag**: actual against predicted per day: consumption, battery content, prices with actions, solar.
-- **Week**: weekly forecast and a look back at the last 14 days.
+- **Week**: weekly forecast, a look back at the last 14 days and the learned consumption.
 - **Instellingen**: household profile, planner settings, export/import and the change log.
-- **Model**: efficiency, when charging pays off, solar factor, learned consumption, settings, and the
-  **Schaduwmodus** card: how often the container decides the same as Homey, and where not.
-- **Status**: starts with a verdict in plain words (*All working*, *Attention*, *Fault* or *Waiting for data*) above
-  the detailed checks.
+- **Status**: a verdict in plain words (*All working*, *Attention*, *Fault* or *Waiting for data*), the checklist
+  behind it, the model (efficiency, when charging pays off, solar factor) and the **Schaduwmodus** card: how often
+  the container decides the same as Homey, and where not.
 
 Every chart has a *Tabel* button with the same numbers. The dashboard can be added to the home screen of a phone; installing it as an app (with the
 service worker) needs HTTPS, see [`docs/phone.md`](docs/phone.md).

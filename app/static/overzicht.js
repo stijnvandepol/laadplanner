@@ -89,7 +89,8 @@
     const nooit = s === 'nooit';
     const oud = s === 'oud';
     const actieWoord = bekend ? t('overzicht.actie.' + bekend) : null;
-    const tot = ts.tot ? t('overzicht.tot', { tijd: tijdTekst(ts.tot) || ts.tot }) : t('overzicht.tot_einde');
+    // without a plan row for this quarter (zero-on-the-meter strategy) there is no 'end of the plan' to speak of
+    const tot = ts.tot ? t('overzicht.tot', { tijd: tijdTekst(ts.tot) || ts.tot }) : ts.plan === false ? null : t('overzicht.tot_einde');
 
     let kop, regels = [];
     if (nooit) {
@@ -99,11 +100,11 @@
     } else if (oud) {
       kop = t('overzicht.oud_kop');
       regels.push(el('p', { className: 'ov-banner', textContent: t('overzicht.oud', { tijd: leeftijd(act.minuten) }) }));
-      if (actieWoord) regels.push(el('p', { className: 'ov-uitleg', textContent: t('overzicht.oud_plan', { actie: actieWoord, tot }) }));
+      if (actieWoord) regels.push(el('p', { className: 'ov-uitleg', textContent: t('overzicht.oud_plan', { actie: actieWoord, tot: tot || t('overzicht.tot_einde') }) }));
     } else if (actieWoord) {
       kop = ts.handmatig ? t('overzicht.handmatig', { actie: actieWoord }) : actieWoord;
-      regels.push(el('p', { className: 'ov-tot', textContent: tot }),
-        el('p', { className: 'ov-uitleg', textContent: t('overzicht.betekent.' + bekend + (enkel ? '_1' : '')) }));
+      if (tot) regels.push(el('p', { className: 'ov-tot', textContent: tot }));
+      regels.push(el('p', { className: 'ov-uitleg', textContent: t('overzicht.betekent.' + bekend + (enkel ? '_1' : '')) }));
       // the reason belongs to the plan; with a manual override it would explain something else
       if (ts.reden && !ts.handmatig) regels.push(el('p', { className: 'ov-reden', textContent: ts.reden }));
     } else {
@@ -238,16 +239,14 @@
     return kaart;
   }
 
-  // one fetch at a time: a tick that comes while one is running gets the running one; an older answer never wins
-  let bezig = null, volgnummer = 0, bijgewerkt = 0;
+  // one fetch at a time: a tick that comes while one is running gets the running one
+  let bezig = null, bijgewerkt = 0;
   function laad() {
     if (!bezig) bezig = haalEnToon().finally(() => { bezig = null; });
     return bezig;
   }
   async function haalEnToon() {
-    const nr = ++volgnummer;
     const [o, c] = await Promise.allSettled([haal('/api/overzicht'), haal('/api/cijfers')]);
-    if (nr !== volgnummer) return;
     const houder = $('overzicht');
     if (o.status !== 'fulfilled') {
       // keep what is on screen, but say in words that it is no longer current

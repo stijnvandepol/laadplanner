@@ -37,6 +37,7 @@ left out of the totals; they still appear in the chart, marked *(incomplete)* in
 | **Charge cycles** | `(charged + discharged) / 2 / battery capacity`, with the gross kWh charged into and discharged from the batteries and the capacity of all batteries together. | A lower bound: flows that cancel each other, and swings within one quarter, are not counted. Days logged before the gross figures existed (`lad`, `ont`) have no cycle figure and show `-`. |
 | **Forecast error** | `(forecast - measured) / measured * 100`, for solar and for consumption, as in the Week tab. The screen shows the mean absolute error over the complete days of the last 30 days ("off by N% on average"). | Positive means the forecast was too high; the screen shows the size of the miss, not the direction. |
 
+The week column covers the last 7 days including today, and today never counts, so it holds at most 6 complete days.
 A `-` means there is not enough data yet; the screen never shows a made-up zero.
 
 ## Add it to the home screen
@@ -50,7 +51,8 @@ The icon opens the dashboard on the Overzicht tab (or on **Start** while the set
 
 ### The honest caveat about HTTPS
 
-Installing it as a real app (the service worker that keeps the page files for a flaky connection) needs a secure context: HTTPS, or `localhost`. The service worker is only registered in that case. Over plain
+Installing it as a real app (the service worker that keeps the page files for a flaky connection) needs a secure
+context: HTTPS, or `localhost`. The service worker is only registered in that case. Over plain
 `http://192.0.2.10:8095` the dashboard still works as a normal responsive page, and you can still add a home-screen
 shortcut to it, but it behaves like a normal web page: no service worker, so nothing is kept for offline use.
 Live data (`/api/...`) is never cached either way: without a connection you see an error, not an old plan.
@@ -63,7 +65,8 @@ names (Tailscale offers this). That is outside this project; the dashboard is us
 Do not forward the dashboard port on your router. The dashboard has a single shared password, and it can steer
 your batteries.
 
-- Use a VPN into your home network, such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com).
+- Use a VPN into your home network, such as [Tailscale](https://tailscale.com) or
+  [WireGuard](https://www.wireguard.com).
   Connect, then open the same address as at home (`http://192.0.2.10:8095`, or `http://nas.local:8095`).
 - Set `DASHBOARD_WACHTWOORD` anyway. Without it everyone who can reach the address can read the dashboard.
 
@@ -78,6 +81,9 @@ wording. The Status tab keeps the detailed list of checks below it.
 | **Attention** | Something needs a look, for example no password is set, the household profile is not confirmed, the meter or a battery is not reporting, or the script reported an error. | Open **Status**; the first open item is named, with how many more there are. |
 | **Fault** | Something important is wrong: the token is missing, no measurement has come in for more than 30 minutes, or prices or weather cannot be fetched. | Open **Status** and fix the first item. The safety rules in the Homey script or the bridge keep working on their own. |
 | **Waiting for data** | Nothing has been received yet, or there is nothing to judge. On a fresh installation this also covers the missing-script check, so it is not shown as a fault. | Finish the setup in **Start**. |
+
+The verdict is the worst state among the checks. On a fresh installation the missing script is shown as waiting, so a
+broken price or weather source can hide behind *Waiting for data* until the first measurement arrives.
 
 ## What is public without a password
 

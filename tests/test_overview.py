@@ -57,7 +57,9 @@ def has_nan(value) -> bool:
 class Overview(unittest.TestCase):
     def test_empty_input_gives_empty_fields(self):
         out = build(batteries=[])
-        self.assertEqual(out['toestand'], {'actie': None, 'reden': None, 'tot': None, 'handmatig': False})
+        self.assertEqual(
+            out['toestand'], {'actie': None, 'reden': None, 'tot': None, 'handmatig': False, 'plan': False}
+        )
         self.assertEqual(out['accus'], [])
         self.assertIsNone(out['totaal_soc'])
         self.assertEqual(out['vandaag'], {'besparing': None, 'kosten': None, 'zonder_accu': None, 'kwartieren': 0})
@@ -74,12 +76,26 @@ class Overview(unittest.TestCase):
 
     def test_current_action_runs_until_the_next_change(self):
         out = build(
-            plan=slots('VASTHOUDEN', 'LADEN', 'LADEN', 'LADEN', 'VASTHOUDEN', 'ONTLADEN'), status={'reden': 'goedkoop'}
+            plan=slots('VASTHOUDEN', 'LADEN', 'LADEN', 'LADEN', 'VASTHOUDEN', 'ONTLADEN'),
+            status={'reden': 'goedkoop', 't': '2026-12-14T10:01:00+00:00'},
         )
         self.assertEqual(out['toestand']['actie'], 'LADEN')
         self.assertEqual(out['toestand']['tot'], '2026-12-14T10:45')
         self.assertEqual(out['toestand']['reden'], 'goedkoop')
         self.assertFalse(out['toestand']['handmatig'])
+
+    def test_reason_only_when_the_status_is_from_the_current_quarter(self):
+        plan = slots('LADEN', 'LADEN', 'LADEN')
+        current = build(plan=plan, status={'reden': 'goedkoop', 't': '2026-12-14T10:03:00+00:00'})
+        self.assertEqual(current['toestand']['reden'], 'goedkoop')
+        for t in ('2026-12-14T09:58:00+00:00', None, 'x'):
+            old = build(plan=plan, status={'reden': 'goedkoop', 't': t})
+            self.assertIsNone(old['toestand']['reden'])
+
+    def test_plan_flag_says_whether_the_current_quarter_has_a_row(self):
+        self.assertTrue(build(plan=slots('LADEN', 'LADEN'))['toestand']['plan'])
+        self.assertFalse(build(plan=slots('LADEN', start='2026-12-14T03:00'))['toestand']['plan'])
+        self.assertFalse(build(strategy='nul_op_de_meter')['toestand']['plan'])
 
     def test_no_change_in_the_plan_gives_no_end(self):
         out = build(plan=slots('VASTHOUDEN', 'LADEN', 'LADEN'))
@@ -189,7 +205,9 @@ class OverviewApi(unittest.TestCase):
 
     def test_fresh_install_answers_with_empty_fields(self):
         out = api.api_overzicht()
-        self.assertEqual(out['toestand'], {'actie': None, 'reden': None, 'tot': None, 'handmatig': False})
+        self.assertEqual(
+            out['toestand'], {'actie': None, 'reden': None, 'tot': None, 'handmatig': False, 'plan': False}
+        )
         self.assertEqual(
             sorted((a['naam'], a['soc'], a['w'], a['richting']) for a in out['accus']),
             [('accu-1', None, None, None), ('accu-2', None, None, None)],

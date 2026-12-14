@@ -93,7 +93,7 @@ class DataKeys(unittest.TestCase):
             override=None,
             strategy='maximale_besparing',
         )
-        self.assertEqual(set(d['toestand']), {'actie', 'reden', 'tot', 'handmatig'})
+        self.assertEqual(set(d['toestand']), {'actie', 'reden', 'tot', 'handmatig', 'plan'})
         self.assertEqual(set(d['accus'][0]), {'naam', 'soc', 'w', 'richting'})
         self.assertEqual(set(d['vandaag']), {'besparing', 'kosten', 'zonder_accu', 'kwartieren'})
         self.assertEqual(set(d['gezondheid']), {'staat', 'aantal_open', 'eerste'})

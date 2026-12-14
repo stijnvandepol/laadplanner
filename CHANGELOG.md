@@ -21,7 +21,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
   stored value).
 - `sturen` in step and status answers, when the dashboard decided; the link remembers `sturen: false` until it sees
   `true` (see `docs/protocol-v1.md`).
-
 - Overzicht tab, the landing tab for returning users: what the batteries do now and until when, the level per battery,
   today's result, a health line and a *Cijfers* section (saving, own use, cycles, forecast error). Phone guide:
   `docs/phone.md`.
@@ -36,7 +35,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   without the password because browsers fetch them without credentials; they hold no personal data.
 
 ### Changed
-- Static files are sent with `Cache-Control: no-cache` (the browser revalidates), so a new release is not hidden by an
+- Static files are sent with `Cache-Control: no-cache`: the browser fetches static files again instead of using an
   old copy.
 - The stored plan status now has a `reden` field (the reasons of the commands, or null), shown in the Overzicht tab.
 - The Status check of the link says *bridge* when the last message came from the bridge (`koppeling: "bridge <version>"`).

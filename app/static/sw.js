@@ -4,7 +4,8 @@
    Nothing under /api/ is ever cached or answered from the cache (plans and measurements must be live). */
 const CACHE = 'laadplanner-__VERSION__';
 const SHELL = ['/', '/index.html', '/style.css', '/i18n.js', '/grafiek.js', '/start.js', '/overzicht.js', '/app.js',
-  '/i18n/nl.json', '/i18n/en.json', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+  '/i18n/nl.json', '/i18n/en.json', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
+  '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', event => {
   // a file that cannot be fetched (for example behind a password prompt) must not block the install

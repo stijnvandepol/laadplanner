@@ -38,21 +38,25 @@ def _quarter(moment: datetime) -> str:
 
 
 def _state(now: datetime, plan: Any, status: Any, override: Any, strategy: str) -> dict[str, Any]:
-    reason = status.get('reden') if isinstance(status, dict) and isinstance(status.get('reden'), str) else None
-    until = _parse(override.get('tot')) if isinstance(override, dict) else None
-    if until is not None and until > now and override.get('actie') in control.OVERRIDE_ACTIONS:
-        return {'actie': override['actie'], 'reden': reason, 'tot': until.strftime(QUARTER_FORMAT), 'handmatig': True}
+    current = _quarter(now)
+    reason = None  # the reason belongs to the quarter the status was made for; an older one explains an old plan
+    if isinstance(status, dict) and isinstance(status.get('reden'), str):
+        made = _parse(status.get('t'))
+        reason = status['reden'] if made is not None and _quarter(made) == current else None
     rows = plan.get('slots') if isinstance(plan, dict) else None
     rows = rows if isinstance(rows, list) else []
     rows = [r for r in rows if isinstance(r, list) and len(r) > 1 and isinstance(r[0], str)]
-    current = _quarter(now)
+    until = _parse(override.get('tot')) if isinstance(override, dict) else None
+    if until is not None and until > now and override.get('actie') in control.OVERRIDE_ACTIONS:
+        return {'actie': override['actie'], 'reden': reason, 'tot': until.strftime(QUARTER_FORMAT), 'handmatig': True,
+                'plan': any(r[0][:16] == current for r in rows)}
     for i, row in enumerate(rows):
         if row[0][:16] == current:
             end = next((r[0][:16] for r in rows[i + 1 :] if r[1] != row[1]), None)
-            return {'actie': row[1], 'reden': reason, 'tot': end, 'handmatig': False}
+            return {'actie': row[1], 'reden': reason, 'tot': end, 'handmatig': False, 'plan': True}
     # no plan row for this quarter: an old plan is not shown as current
     action = 'AUTO' if strategy == control.STRATEGY_ZERO else None
-    return {'actie': action, 'reden': reason if action else None, 'tot': None, 'handmatig': False}
+    return {'actie': action, 'reden': reason if action else None, 'tot': None, 'handmatig': False, 'plan': False}
 
 
 def _batteries(status: Any, batteries: list[tuple[str, float]]) -> tuple[list[dict[str, Any]], float | None]:
@@ -110,9 +114,11 @@ def build(*, now: datetime, plan: Any, status: Any, score_today: Any,
           strategy: str) -> dict[str, Any]:
     """The glance data. `batteries` are the profile's (name, capacity kWh); `status` already carries those names.
 
-    `toestand.tot` None means 'until the end of the plan' (no later quarter with another action). A plan without a
-    row for the current quarter (old plan) gives no action. `totaal_soc` only counts batteries that report a soc:
-    `accus_gemeten` of `accus_totaal` say how many that is. Staleness of the data is in `actueel`."""
+    `toestand.plan` says whether the plan has a row for the current quarter; `reden` is only given when the status
+    was made in the current quarter. `toestand.tot` None means 'until the end of the plan' (no later quarter with
+    another action). A plan without a row for the current quarter (old plan) gives no action. `totaal_soc` only
+    counts batteries that report a soc: `accus_gemeten` of `accus_totaal` say how many that is. Staleness of the data
+    is in `actueel`."""
     now = now if now.tzinfo else now.replace(tzinfo=UTC)
     accus, total = _batteries(status, batteries)
     measured = sum(a['soc'] is not None for a in accus)

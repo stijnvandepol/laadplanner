@@ -70,6 +70,13 @@ class Definitions(unittest.TestCase):
         self.assertAlmostEqual(d['verbruik_fout_pct'], (18 - 17) / 17 * 100, places=1)
         self.assertAlmostEqual(d['zon_fout_pct'], 10.0)
 
+    def test_a_day_without_measured_quarters_has_no_figures(self):
+        for n in (0, None):
+            d = build({day(1): record(n=n, afn=0, ter=0, k=0, kZ=0)})['dagen'][0]
+            for key in ('afname_kwh', 'teruglevering_kwh', 'kosten', 'zonder_accu', 'besparing'):
+                self.assertIsNone(d[key], key)
+            self.assertFalse(d['volledig'])
+
     def test_equal_charge_and_discharge_still_counts_as_cycles(self):
         d = build({day(1): record(acc=0, lad=3, ont=3)})['dagen'][0]
         self.assertAlmostEqual(d['cycli'], 0.3)

@@ -57,6 +57,8 @@ def _day(day: str, today: str, record: dict, capacity: float) -> dict[str, Any]:
     cost, without = _number(record.get('k')), _number(record.get('kZ'))
     gross = [_number(record.get(k)) for k in ('lad', 'ont')]
     measured = n > 0
+    if not measured:  # a day that started but has no measured quarter yet: the fields are still the initial zeros
+        afn = ter = cost = without = None
     consumption = afn - ter - acc + pv if measured and None not in (afn, ter, acc, pv) else None  # type: ignore[operator]
     return {
         'dag': day,
