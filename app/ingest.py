@@ -153,6 +153,7 @@ def api_stap(p, gemeten=True):
         verwerk(pakket)
         with db() as con:
             kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
+            kv_zet(con, 'laatste_koppeling', str(p.get('koppeling') or '')[:40])
     return antwoord
 
 def api_status(p):

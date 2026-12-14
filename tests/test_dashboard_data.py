@@ -239,6 +239,15 @@ class StatusChecklist(unittest.TestCase):
         )
         self.assertEqual(silent[('accu', 'accu-1')], 'wacht')
 
+    def test_a_bridge_counts_as_a_connected_link(self):
+        script = [c for c in api.controles(self.facts(koppeling='bridge 0.1')) if c['id'] == 'script'][0]
+        self.assertEqual((script['staat'], script['link']), ('ok', 'bridge'))
+        stale = [c for c in api.controles(self.facts(koppeling='bridge 0.1', ontvangst_min=90)) if c['id'] == 'script']
+        self.assertEqual((stale[0]['staat'], stale[0]['link']), ('fout', 'bridge'))
+        for other in (None, 'Accu-Uitvoerder 0.9'):
+            plain = [c for c in api.controles(self.facts(koppeling=other)) if c['id'] == 'script'][0]
+            self.assertNotIn('link', plain)
+
     def test_battery_missing_from_the_status_warns_by_name(self):
         states = self.states(accus=['accu-1', 'accu-2'])
         self.assertEqual((states[('accu', 'accu-1')], states[('accu', 'accu-2')]), ('ok', 'waarschuwing'))
@@ -266,3 +275,32 @@ class StatusChecklist(unittest.TestCase):
     def test_endpoint_answers_with_a_list(self):
         antwoord = api.api_status_lijst()
         self.assertEqual(antwoord['controles'][0]['id'], 'container')
+
+
+class BridgeLinkAndForm(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        storage.init_db()
+
+    def test_a_step_remembers_which_link_sent_it(self):
+        from unittest import mock
+
+        with (
+            mock.patch.object(ingest.control, 'step', return_value=({'gemaakt': 'x'}, None)),
+            mock.patch.object(ingest, 'verwerk'),
+        ):
+            ingest.api_stap({'koppeling': 'bridge 0.1'})
+        with storage.db() as con:
+            self.assertEqual(storage.kv_lees(con, 'laatste_koppeling')[0], 'bridge 0.1')
+
+    def test_the_status_list_names_the_bridge(self):
+        with storage.db() as con:
+            storage.kv_zet(con, 'laatste_koppeling', 'bridge 0.1')
+            storage.kv_zet(con, 'laatste_ontvangst', datetime.now(UTC).isoformat())
+        script = [c for c in api.api_status_lijst()['controles'] if c['id'] == 'script'][0]
+        self.assertEqual(script.get('link'), 'bridge')
+
+    def test_the_dashboard_view_marks_untested_drivers(self):
+        drivers = api.api_bridge_dashboard()['drivers']
+        self.assertTrue(drivers)
+        self.assertTrue(all(d['verified'] is False for d in drivers.values()))

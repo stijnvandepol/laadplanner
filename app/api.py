@@ -307,11 +307,13 @@ def controles(feiten):
     uit.append({'id': 'wachtwoord', 'staat': 'ok' if feiten['wachtwoord'] else 'waarschuwing'})
     uit.append({'id': 'token', 'staat': 'ok' if feiten['token'] else 'fout'})
     minuten = feiten['ontvangst_min']
+    # a link that calls itself 'bridge ...' is the container-side bridge instead of the Homey script
+    link = {'link': 'bridge'} if str(feiten.get('koppeling') or '').startswith('bridge') else {}
     if minuten is None:
-        uit.append({'id': 'script', 'staat': 'fout'})
+        uit.append({'id': 'script', 'staat': 'fout'} | link)
     else:
         staat = 'fout' if minuten > feiten['oud_min'] else 'ok'
-        uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)})
+        uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)} | link)
     geen_sturing = 'wacht' if minuten is None else 'waarschuwing'
     if feiten['stuurt']:
         uit.append({'id': 'sturing', 'staat': 'ok'})
@@ -351,6 +353,7 @@ def api_status_lijst():
         status, _ = kv_lees(con, 'status')
         fout, _ = kv_lees(con, 'fout')
         laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        koppeling, _ = kv_lees(con, 'laatste_koppeling')
         bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
         bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
         stuurt = sturing_staat(con)['stuurt']
@@ -362,7 +365,8 @@ def api_status_lijst():
             if leeftijd is not None and leeftijd <= conf.ONTVANGST_OUD_MIN:
                 accu_meting[b.name] = r['soc']
     feiten = {'versie': __version__, 'wachtwoord': bool(conf.WACHTWOORD), 'token': bool(conf.TOKEN),
-              'ontvangst_min': minuten_geleden(laatste), 'oud_min': conf.ONTVANGST_OUD_MIN, 'stuurt': stuurt,
+              'ontvangst_min': minuten_geleden(laatste), 'koppeling': koppeling, 'oud_min': conf.ONTVANGST_OUD_MIN,
+              'stuurt': stuurt,
               'bevestigd': bevestigd, 'status': status, 'accus': [b.name for b in cfg.batteries],
               'bronnen': bronnen or {}, 'fout': actuele_fout(fout, laatste), 'accu_meting': accu_meting}
     if isinstance(status, dict):
@@ -441,7 +445,8 @@ def api_bridge_dashboard():
     with db() as con:
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-    drivers = {n: {'rol': c.ROLE, 'velden': c.describe()} for n, c in bridgeconf.REGISTRY.items()}
+    drivers = {n: {'rol': c.ROLE, 'verified': bool(c.TESTED), 'velden': c.describe()}
+               for n, c in bridgeconf.REGISTRY.items()}
     return {'config': bridgeconf.settings_for_dashboard(config), 'min': minimum, 'max_w': limit,
             'accus': list(minimum), 'drivers': drivers}
 

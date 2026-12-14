@@ -72,6 +72,121 @@
       keuze ? tekst('start.apparaten_klaar') : el('span'));
   }
 
+  // One driver select with the fields of the chosen driver below it. lees() gives {driver, settings} or null.
+  const SLOT_ROL = { meter: 'meter', zon: 'solar', accus: 'battery' };
+  let bridgeMelding = '';
+  function driverRij(slot, drivers, huidig, naam, id) {
+    const rol = SLOT_ROL[slot];
+    // a driver fits the slot by its role; a generic driver (it has a 'role' field) fits every slot
+    const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || d.velden.some(f => f.key === 'role'));
+    const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
+      el('option', { value: '', textContent: t('start.bridge_geen') }),
+      ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: n + (d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')') })));
+    const velden = el('div', { className: 'formulier bridge-velden' });
+    let invoer = {};
+    const teken = () => {
+      invoer = {};
+      const d = drivers[select.value];
+      velden.replaceChildren(...(d ? d.velden : []).map(f => {
+        const bewaard = huidig && huidig.driver === select.value && huidig.settings ? huidig.settings[f.key] : undefined;
+        const veld = el('input', { id: id + '-' + f.key, type: f.kind === 'password' ? 'password' : (f.kind === 'number' ? 'number' : 'text'), required: Boolean(f.required),
+          autocomplete: f.kind === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
+        if (f.kind === 'number') veld.step = 'any';
+        if (bewaard != null) veld.value = String(bewaard);
+        else if (f.key === 'role') veld.value = rol;
+        invoer[f.key] = { veld, kind: f.kind };
+        return el('label', { htmlFor: veld.id }, f.label + (f.required ? ' *' : ''), veld);
+      }));
+      if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
+    };
+    select.addEventListener('change', teken); teken();
+    const lees = () => {
+      if (!select.value) return null;
+      const settings = {};
+      for (const [k, { veld, kind }] of Object.entries(invoer)) {
+        const v = veld.value.trim();
+        if (v === '') continue;
+        settings[k] = kind === 'number' && !isNaN(Number(v)) ? Number(v) : v;
+      }
+      return { driver: select.value, settings };
+    };
+    const kop = el('label', { htmlFor: select.id, className: 'bridge-kop', textContent: naam });
+    return { el: el('div', { className: 'bridge-rij' }, kop, select, velden), lees };
+  }
+
+  async function bridgeStap(mag) {
+    if (!mag) return stap(6, false, 'start.bridge_kop', tekst('start.script_na_wachtwoord'));
+    const d = await haal('/api/bridge');
+    const cfg = d.config || {};
+    const meter = driverRij('meter', d.drivers, cfg.meter, t('start.bridge_meter'), 'br-meter');
+    const accus = d.accus.map((naam, i) => {
+      const huidig = (cfg.accus || []).find(a => a.naam === naam);
+      return { naam, rij: driverRij('accus', d.drivers, huidig, naam, 'br-accu-' + i) };
+    });
+    const zonLijst = el('div', { className: 'bridge-zon' });
+    const zonRijen = [];
+    const voegZonToe = huidig => {
+      const nr = zonRijen.length + 1;
+      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr }), 'br-zon-' + nr);
+      const weg = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_zon_weg') });
+      const wrap = el('div', {}, rij.el, weg);
+      const item = { rij, wrap, naam: huidig ? huidig.naam : 'zon-' + nr };
+      weg.addEventListener('click', () => { zonRijen.splice(zonRijen.indexOf(item), 1); wrap.remove(); });
+      zonRijen.push(item); zonLijst.append(wrap);
+    };
+    (cfg.zon || []).forEach(voegZonToe);
+    const plus = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_zon_plus') });
+    plus.addEventListener('click', () => voegZonToe(null));
+
+    const melding = el('p', { className: 'kaart-sub', role: 'status', textContent: bridgeMelding });
+    bridgeMelding = '';
+    const fout = el('p', { className: 'bridge-fout', role: 'alert' });
+    const opslaan = el('button', { type: 'button', className: 'knop knop-hoofd', textContent: t('start.bridge_opslaan') });
+    opslaan.addEventListener('click', async () => {
+      fout.textContent = '';
+      const body = {
+        meter: meter.lees(),
+        zon: zonRijen.map(z => { const v = z.rij.lees(); return v && { naam: z.naam, ...v }; }).filter(Boolean).map((z, i) => ({ ...z, naam: z.naam || 'zon-' + (i + 1) })),
+        accus: accus.map(a => { const v = a.rij.lees(); return v && { naam: a.naam, ...v }; }).filter(Boolean),
+      };
+      let r, antwoord;
+      try { r = await post('/api/v1/bridge', body); antwoord = await r.json().catch(() => ({})); }
+      catch (e) { fout.textContent = String(e.message || e); return; }
+      if (!r.ok) { fout.textContent = antwoord.fout || ('HTTP ' + r.status); return; }
+      bridgeMelding = t('start.bridge_opgeslagen');
+      laad();
+    });
+
+    const regels = el('div');
+    if (d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length)) {
+      let url = '', token = '', hint = '';
+      try { const k = await haal('/api/v1/koppeling'); url = k.url || ''; token = k.token || ''; }
+      catch (e) { hint = e.status === 403 ? t('start.bridge_token_403') : t('start.bridge_token_fout'); }
+      if (hint) regels.append(el('p', { className: 'bridge-fout', role: 'alert', textContent: hint }));
+      else {
+        const tekstRegels = ['BRIDGE_URL=' + (url || t('start.adres_onbekend')), 'BRIDGE_TOKEN=' + token, 'BRIDGE_LIVE=0'].join('\n');
+        const kopieerKnop = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_kopieer') });
+        kopieerKnop.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(tekstRegels); kopieerKnop.textContent = t('start.gekopieerd'); }
+          catch (e2) { kopieerKnop.textContent = t('start.kopieer_mislukt'); }
+          setTimeout(() => { kopieerKnop.textContent = t('start.bridge_kopieer'); }, 2500);
+        });
+        regels.append(tekst('start.bridge_regels'), el('pre', { className: 'bridge-regels', textContent: tekstRegels }),
+          el('p', { className: 'knoppen' }, kopieerKnop),
+          el('p', { className: 'kaart-sub', textContent: t('start.bridge_url_noot') }));
+      }
+      regels.append(tekst('start.bridge_proef'));
+    }
+
+    return stap(6, Boolean(d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length)), 'start.bridge_kop',
+      tekst('start.bridge_tekst'),
+      meter.el,
+      el('h3', { className: 'bridge-h', textContent: t('start.bridge_zon') }), zonLijst, el('p', { className: 'knoppen' }, plus),
+      el('h3', { className: 'bridge-h', textContent: t('start.bridge_accus') }),
+      ...(accus.length ? accus.map(a => a.rij.el) : [tekst('start.bridge_accu_geen')]),
+      el('p', { className: 'knoppen' }, opslaan), fout, melding, regels);
+  }
+
   async function profielStap(klaar, mag) {
     const d = await haal('/api/instellingen');
     const status = el('span', { className: 'kaart-sub' });
@@ -152,6 +267,8 @@
       tekst(live ? 'start.sturen_live' : 'start.sturen_proef'),
       el('p', { className: 'knoppen' }, kiesProef, kiesLive),
       el('p', { className: 'kaart-sub', textContent: t('start.sturen_noot') })));
+
+    kaarten.push(await bridgeStap(sturing.kan_wijzigen));
 
     $('start-stappen').replaceChildren(...kaarten);
     $('start-sub').textContent = t('start.sub');
