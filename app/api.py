@@ -11,6 +11,7 @@ import bridgeconf
 import conf
 import discovery
 import overview
+import stats
 from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
 from planner import __version__, control, settings, shadow, sources
 from storage import BATTERY_VELDEN, _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
@@ -392,6 +393,14 @@ def api_overzicht():
         now=now, plan=plan, status=status, score_today=(score or {}).get(lokale_dag(now)),
         batteries=[(b.name, b.capacity_kwh) for b in cfg.batteries], checks=api_status_lijst()['controles'],
         last_receipt=laatste, override=state['override'], strategy=state['strategie'])
+
+def api_cijfers():
+    """Statistics of the last 30 days from the score log: saving, self-use, cycles and forecast accuracy."""
+    with db() as con:
+        cfg = settings.read_profile(con, kv_lees)
+        score, _ = kv_lees(con, 'score', {})
+    return stats.build(score=score or {}, today=lokale_dag(datetime.now(timezone.utc)),
+                       capacities_kwh=sum(b.capacity_kwh for b in cfg.batteries))
 
 def api_model():
     with db() as con:

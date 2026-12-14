@@ -16,6 +16,7 @@ from api import (
     api_bridge,
     api_bridge_dashboard,
     api_bridge_zet,
+    api_cijfers,
     api_dag,
     api_export,
     api_health,
@@ -132,6 +133,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_nu())
             if u.path == '/api/overzicht':
                 return self.stuur(200, api_overzicht())
+            if u.path == '/api/cijfers':
+                return self.stuur(200, api_cijfers())
             if u.path == '/api/dag':
                 return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
