@@ -5,6 +5,33 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The bridge (`app/bridge/`, `python -m bridge`): a second link next to the Homey script, for a setup without Homey. It
+  reads the meter, solar inverters and batteries over the network, asks `/api/v1/stap` and `/api/v1/status`, checks the
+  answer against the safety rules and commands each battery. Trial by default (`BRIDGE_LIVE=1` for live); state in
+  `BRIDGE_STATE` (default `/data/bridge-state.json`). Guide: `docs/bridge.md`.
+- Bridge drivers `marstek_udp`, `homewizard_p1` and `generic_http`. All are marked untested (`TESTED = False`); the
+  Marstek sign conventions are not verified on hardware.
+- Safety rules shared between `homey/Accu-Uitvoerder.js` and `app/bridge/safety.py`, pinned by the cases in
+  `tests/cases/safety/` (`node tests/homey/run_cases.js`, and the Python tests).
+- Start tab: step *Zonder Homey* to choose the drivers and settings of the bridge, with the lines for your `.env`.
+- Commented `bridge` service in `docker-compose.yml`.
+- `GET /api/v1/bridge` (bearer token): the device configuration for the bridge, with `min` and `max_w` per battery from
+  the profile; `GET /api/bridge` and `POST /api/v1/bridge` for the dashboard (passwords masked, a `***` keeps the
+  stored value).
+- `sturen` in step and status answers, when the dashboard decided; the link remembers `sturen: false` until it sees
+  `true` (see `docs/protocol-v1.md`).
+
+### Changed
+- The Status check of the link says *bridge* when the last message came from the bridge (`koppeling: "bridge <version>"`).
+- Without phase currents (no meter, meter failed, or a meter without phases) the bridge replaces a LADEN command by a
+  hold at 0 W with the report `zekering onbekend, laden gestopt`; stricter than the Homey script.
+
+### Security
+- The bridge never follows HTTP redirects and ignores proxy environment variables.
+- URL secrets (user info, query string) and the token are scrubbed from bridge logs and reports; the state file is
+  created with mode 0600; passwords of drivers are masked in the dashboard.
+
 ## [1.0.3] - 2026-12-13
 
 ### Changed

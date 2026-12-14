@@ -1,0 +1,185 @@
+# The bridge: Laadplanner without Homey
+
+The bridge is a small second program in the same image (`app/bridge/`, started with `python -m bridge`). It does what
+the Homey script `homey/Accu-Uitvoerder.js` does, but over the network: it measures the meter, the solar inverters and
+the batteries through their own local APIs, asks the container what to do every quarter, checks the answer against
+the safety rules and commands each battery.
+
+Use it when:
+
+- you do not have Homey, or
+- your devices have a local API but no (good) Homey app.
+
+If you have a working Homey setup, keep using it: the Homey script is the main route and is tested daily. **Every
+bridge driver is still untested on real hardware** (see the table below). Start in trial and read what it would do.
+
+The container itself still never talks to a device; only a link does (Homey script or bridge). Use one link at a
+time, never both on the same batteries.
+
+## Install in five steps
+
+1. **Set a dashboard password.** Put `DASHBOARD_WACHTWOORD` in your `.env`. The Start tab and the device settings are
+   only available behind a password.
+2. **Configure the devices.** Open the dashboard, tab **Start**, step **Zonder Homey**. Choose a driver for the meter,
+   the solar inverters and each battery (the batteries come from your household profile) and save. Use IP
+   addresses or host names, not `localhost`. Use **Toon token** to show the lines for your `.env`.
+3. **Add the service.** In `docker-compose.yml`, remove the comment marks from the `bridge` service and put
+   `BRIDGE_TOKEN` (the same as the container's `DASHBOARD_TOKEN`) in `.env`. Pick the network:
+   - **Linux**: you can use `network_mode: host` for the bridge. Devices on your LAN are then reachable as from the
+     host itself. Then `BRIDGE_URL=http://127.0.0.1:8095` (the published port of the `laadplanner` service).
+   - **Docker Desktop (macOS, Windows)**: leave the default network, `BRIDGE_URL=http://laadplanner:8080` (the service
+     name), and type the IP addresses of your devices in step 2. Host networking does not reach your LAN from Docker
+     Desktop's virtual machine.
+4. **Start in trial.** `docker compose up -d`. `BRIDGE_LIVE` is `0` by default: the bridge measures, asks the
+   container and decides, but commands nothing. Check, for a few quarters:
+   - tab **Status** of the dashboard: the check about the link names the bridge and shows how long ago it reported;
+   - the bridge log (`docker compose logs -f bridge`): one summary line per quarter, for example
+     `Bridge 2026-12-14T10:15 UTC | PROEF, niets aangestuurd | container | accu-1 LADEN`, and a status line per
+     minute. Reports (Dutch) show up as `report: ...` lines, each text at most once per 6 hours.
+5. **Go live.** When the readings and the decisions look right, set `BRIDGE_LIVE=1` and run
+   `docker compose up -d` again. The log then says `LIVE`.
+
+The environment of the bridge:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRIDGE_URL` | *(required)* | Address of the container, see step 3. Only `http` and `https`. |
+| `BRIDGE_TOKEN` | *(required)* | The container's `DASHBOARD_TOKEN`. Never logged. |
+| `BRIDGE_LIVE` | `0` | `1` = command the batteries. Anything else = trial. |
+| `BRIDGE_STATE` | `/data/bridge-state.json` | Where the bridge remembers the last actions, the last plan and the last configuration. |
+
+The state file (mode 0600) holds the device settings including any passwords you typed, so keep `./data-bridge` out of
+your backups-to-the-cloud and out of the repository. The bridge fetches its configuration from the container every
+minute (`GET /api/v1/bridge`, see [`protocol-v1.md`](protocol-v1.md)); changes in the dashboard take effect within a
+minute, and while the container is down the stored copy is used.
+
+## Drivers
+
+| Driver | Role | Talks to | Tested |
+|---|---|---|---|
+| `marstek_udp` | battery | Marstek Venus over the local UDP API (JSON-RPC) | **no** |
+| `homewizard_p1` | meter | HomeWizard P1 meter, local API v1 over HTTP | **no** |
+| `generic_http` | meter, solar or battery | Any device with a simple JSON-over-HTTP API | **no** |
+
+"Tested: no" means written from the vendor documentation and unit tests with a fake device, never run against the real
+thing. The dashboard marks these drivers as untested. If you try one, please report what happened (device, firmware,
+what worked, what did not, with the bridge log lines) in a [GitHub issue](https://github.com/stijnvandepol/laadplanner/issues).
+Results are what moves a driver to tested.
+
+Settings per driver (the same keys the Start tab asks for):
+
+| Driver | Settings |
+|---|---|
+| `marstek_udp` | `host` (required), `port` (default 30000), `local_port` (default 0 = any) |
+| `homewizard_p1` | `host` (required; address or name, no path) |
+| `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url`, `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
+
+### Marstek (`marstek_udp`)
+
+- Enable the **local API (UDP)** in the Marstek app first. The default port is 30000.
+- The bridge only accepts replies that come from the configured address and answer its own request id, so several
+  batteries on one network do not mix up. Give each battery its own address.
+- **The sign conventions are not verified on hardware.** The driver assumes that the battery's `bat_power` is positive
+  while charging and that the passive-mode `power` is negative to charge, as the Homey driver does. Test with a small
+  power on your own battery, in trial first, and report what you see.
+- AUTO is done by the bridge itself ("follow the house") in passive mode, as the Homey script does for a Marstek: the
+  battery's own AUTO is not reliable on all firmware. A native AUTO is not available in the bridge.
+- A command is sent as a passive-mode power with a countdown of 960 s, after which the battery leaves passive mode
+  by itself; the bridge renews it every quarter.
+
+### HomeWizard P1 (`homewizard_p1`)
+
+Enable the **local API v1** for the meter in the HomeWizard app, then give its address. The bridge reads
+`http://<host>/api/v1/data`: net power (+ = import), the current per phase and the import and export totals. A meter
+without phase currents works, but then charging from the grid is stopped, see the safety section.
+
+### Generic HTTP (`generic_http`)
+
+For a device that answers JSON on a URL and accepts a command on a URL. Only `http` and `https`; redirects are
+refused. `json_paths` maps a reading to a dotted path in the answer (numeric list indexes allowed). The names are
+the readings of the role: meter `net_w` (+ = import), `import_kwh`, `export_kwh` and the phase currents
+`phase_l1_a`, `phase_l2_a`, `phase_l3_a`; solar `w`; battery `soc`, `w` (+ = charging), `temp`, `silent_s`,
+`noodstroom_w`, `geladen_kwh`, `ontladen_kwh`.
+
+A meter:
+
+```
+role:       meter
+read_url:   http://192.0.2.10/status
+json_paths: {"net_w": "power.total", "phase_l1_a": "current.0", "phase_l2_a": "current.1", "phase_l3_a": "current.2"}
+```
+
+A battery that takes its power by URL (`{watt}` is replaced by a whole number, + = charging, - = discharging, 0 = hold;
+nothing else is replaced):
+
+```
+role:         battery
+read_url:     http://192.0.2.20/api/state
+json_paths:   {"soc": "battery.soc", "w": "battery.power_w"}
+write_url:    http://192.0.2.20/api/power
+write_method: POST
+write_body:   {"power_w": {watt}}
+```
+
+**Security:** the URLs and the body may contain a token or password. They are stored in the container's database and
+shown in the dashboard to anyone who has the dashboard password (only passwords of drivers that have a password-type
+setting are masked; `generic_http` has none). The bridge strips URL secrets (user info and query string) from its logs
+and reports, but not from the dashboard. Do not put a secret in a URL that you would not show your household.
+
+## Safety
+
+The bridge applies the same rules as the Homey script, and they always win over what the container asks:
+
+- the main fuse per phase (3x25 A with a 10% margin): charging is cut back to what is left;
+- the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
+  a battery can only lower it);
+- no charging from the grid when the battery is too cold (below 1 degree);
+- an answer of the container with a command past its `geldig_tot` is not used (the fallback applies instead);
+- no meter value: a battery on AUTO holds at 0 W (`geen meterwaarde, accu vastgehouden op 0 W`);
+- a battery that sends nothing for more than 15 minutes, or does not charge or deliver when asked, gives a report;
+- one battery failing never stops the other.
+
+Stricter than the Homey script: **when the fuse state is unknown, the bridge does not charge.** That is the case
+without a meter, when the meter cannot be read, or when it gives no phase currents. A LADEN command then becomes a hold
+at 0 W with the report "zekering onbekend, laden gestopt". Discharging and following the house continue.
+
+**Trial.** A trial (`BRIDGE_LIVE` not `1`) measures, asks, decides and logs, but commands nothing and stores no last
+action or plan. The dashboard can also say "niet sturen" (the `sturen` flag, see [`protocol-v1.md`](protocol-v1.md)):
+a bridge running live then behaves as a trial and remembers it, also across a restart and while the container is down,
+until the dashboard says otherwise.
+
+**Fallback.** When the container cannot be used (down, wrong answer, clock more than 5 minutes off), the bridge keeps
+using the plan it received last for at most two hours, and after that puts the batteries on AUTO, which here means
+following the house in passive mode.
+
+**Two languages, one set of numbers.** The rules exist twice: in `homey/Accu-Uitvoerder.js` and in
+`app/bridge/safety.py`. Both are held to the same cases in `tests/cases/safety/` (run `node tests/homey/run_cases.js`
+and `python -m unittest discover -s tests`). A change to a rule means changing both and the cases.
+
+## Troubleshooting
+
+Reports are Dutch, the log lines mix Dutch (reports) and English (the bridge itself).
+
+**The meter cannot be reached.** The log says `report: meter niet uitgelezen: ...`. The bridge continues without
+the meter: no grid power and no phase currents, so the fuse state is unknown and charging from the grid is stopped
+(`zekering onbekend, laden gestopt`). Check the address in the Start tab, that the P1 meter's local API is on, and,
+with Docker Desktop, that you used an IP address and not a name your computer resolves differently.
+
+**One battery cannot be reached.** `<name> niet uitgelezen: ...` or `<name> aansturen mislukt: ...`, and `MISLUKT`
+for that battery in the summary line. The other batteries carry on. Check its address and, for a Marstek, that the
+local UDP API is enabled and that no other program (a Homey app, Home Assistant) is holding the connection.
+
+**The container is down.** `container niet gebruikt (...), verder met het bewaarde plan` (plan up to 2 hours old) or
+`... accu's op AUTO (volgen het huis)`. The bridge keeps its last configuration from the state file and tries again
+every minute. Check `BRIDGE_URL`: from inside the bridge container `localhost` is the bridge itself, so use the
+service name (default network) or `127.0.0.1:8095` (host network).
+
+**The clock is off by more than 5 minutes.** The container refuses a measurement whose time is more than 5 minutes
+off its own clock; the log shows `the bridge clock differs more than 5 minutes from the container clock`, and the
+fallback applies. Fix the time of the machine (NTP); both containers use the clock of their host.
+
+**UDP replies are ignored, or the wrong device answers.** The Marstek driver drops replies from another address or
+with another request id, so a reading that never arrives shows as `battery did not answer ... in time`. Usual
+causes: the local API is off in the Marstek app, a different `port` than the one in the app, a firewall or VLAN
+between the bridge and the battery, or the networking of Docker Desktop (not tested here; if replies never arrive, try
+the bridge on a Linux host with `network_mode: host`). Two batteries need two different addresses.

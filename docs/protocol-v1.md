@@ -1,13 +1,13 @@
 # Protocol v1: the link between Homey and the container
 
-The container never talks to batteries or Homey. A link (the script `homey/Accu-Uitvoerder.js`, or a future Homey app)
-measures, asks the container what to do and executes the answer after its own safety checks. All calls are `POST`
+The container never talks to batteries or Homey. A link (the script `homey/Accu-Uitvoerder.js`, the bridge in `app/bridge/`,
+or a future Homey app) measures, asks the container what to do and executes the answer after its own safety checks. All calls are `POST`
 with `Authorization: Bearer <token>` and a JSON body. Field names are Dutch, as in the code.
 
 ## `POST /api/v1/stap` (every quarter hour)
 
 Request: `v` (1), `t` (ISO time, at most 5 minutes off the container's clock), `kwartier` (`YYYY-MM-DDTHH:MM`),
-`koppeling` (name and version of the link), `meting` and `historie`.
+`koppeling` (name and version of the link; the bridge sends `bridge <version>`, which the Status tab uses to name it), `meting` and `historie`.
 `meting`: `meter` (`net_w`, `afname_kwh`, `teruglevering_kwh`, `fasen_a`), `zon` (list of `naam`, `w`) and `accus`
 (list of `naam`, `soc`, `w`, `noodstroom_w`, `temp`, `stil_s`, `geladen_kwh`, `ontladen_kwh`, `laatste_opdracht`).
 `historie` is `null`, or once an hour `{accu_log: [...]}` to fill gaps after an outage.
@@ -35,6 +35,20 @@ override, steering) take effect within a minute.
 Request: `v`, `apparaten` (list of `id`, `naam`, `klasse`, `driver`, `capabilities`). Only these fields are kept. The
 dashboard lets the user choose roles; the choice is written into the script that the container hands out
 (`GET /api/v1/script`, behind the password), never sent back at run time.
+
+## `GET /api/v1/bridge` (every minute, bridge only)
+
+`Authorization: Bearer <token>` (never the dashboard password). The bridge fetches the devices it has to read and
+command, set up in the dashboard (tab Start, step *Zonder Homey*). Answer:
+
+- `config`: `null` when nothing is set up, otherwise `meter` (`null` or `{driver, settings}`), `zon` (list of `naam`,
+  `driver`, `settings`) and `accus` (list of `naam`, `driver`, `settings`, `max_w` or `null`). The settings are
+  complete, passwords included; the dashboard gets a masked copy at `GET /api/bridge` instead.
+- `min`: per controlled battery `naam` -> reserve in percent, from the household profile.
+- `max_w`: per controlled battery `naam` -> power limit in W, from the profile; a battery's own `max_w` can only lower it.
+
+The container only stores and serves this; it never contacts a device. A bridge that cannot fetch it keeps using the
+copy it stored.
 
 ## Errors and fallback
 
