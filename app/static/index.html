@@ -17,7 +17,8 @@
     <select id="taal" class="taal" aria-label="Taal / Language"></select>
     <nav class="tabs" role="tablist" aria-label="Weergave" data-i18n-aria="tab.weergave">
       <button role="tab" data-tab="start" aria-selected="false" data-i18n="tab.start">Start</button>
-      <button role="tab" data-tab="nu" aria-selected="true" data-i18n="tab.nu">Nu</button>
+      <button role="tab" data-tab="overzicht" aria-selected="true" data-i18n="tab.overzicht">Overzicht</button>
+      <button role="tab" data-tab="nu" aria-selected="false" data-i18n="tab.nu">Nu</button>
       <button role="tab" data-tab="dag" aria-selected="false" data-i18n="tab.dag">Dag</button>
       <button role="tab" data-tab="week" aria-selected="false" data-i18n="tab.week">Week</button>
       <button role="tab" data-tab="status" aria-selected="false" data-i18n="tab.status">Status</button>
@@ -28,8 +29,13 @@
   <div id="melding" class="melding" hidden></div>
 
   <main>
+    <!-- OVERZICHT -->
+    <section id="tab-overzicht" class="tab" role="tabpanel">
+      <div id="overzicht" class="overzicht" aria-live="polite"></div>
+    </section>
+
     <!-- NU -->
-    <section id="tab-nu" class="tab" role="tabpanel">
+    <section id="tab-nu" class="tab" role="tabpanel" hidden>
       <div class="hero-rij">
         <div class="hero">
           <div class="hero-label" data-i18n="nu.hero">Accu's samen</div>

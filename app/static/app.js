@@ -530,9 +530,9 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { start: () => window.Start.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
+  const LADERS = { start: () => window.Start.laad(), overzicht: () => window.Overzicht.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
     status: async () => { await laadControles(); toonModel(await haal('/api/model')); await laadSchaduw().catch(() => {}); } };
-  let actief = 'nu';
+  let actief = 'overzicht';
   async function toon(tab) {
     actief = tab;
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
@@ -555,10 +555,10 @@
   const uitAdres = () => {
     const [h, arg] = location.hash.slice(1).split('=');
     if (h === 'dag' && /^\d{4}-\d{2}-\d{2}$/.test(arg || '')) dagGekozen = arg;
-    return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'nu';
+    return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'overzicht';
   };
   window.addEventListener('hashchange', () => { const h = uitAdres(); if (h !== actief || h === 'dag') toon(h); });
-  // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Nu
+  // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Overzicht
   async function eersteTab() {
     if (location.hash) return uitAdres();
     try {
