@@ -7,6 +7,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import threading
 import unittest
 import unittest.mock
@@ -14,6 +15,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
+os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
+os.environ.setdefault('DASHBOARD_TOKEN', 'test')
+os.environ.setdefault('DASHBOARD_SCHADUW', '0')
 
 import conf  # noqa: E402
 import server  # noqa: E402
@@ -60,6 +64,9 @@ class Files(unittest.TestCase):
                 self.assertEqual(png_size(path), (w, h), icon['src'])
                 sizes.add(w)
         self.assertTrue({192, 512} <= sizes)
+        purposes = [i['purpose'] for i in self.manifest['icons']]
+        self.assertTrue(set(purposes) <= {'any', 'maskable'}, purposes)
+        self.assertIn('maskable', purposes)
         self.assertEqual(png_size(STATIC / 'icons' / 'apple-touch-icon.png'), (180, 180))
         self.assertTrue((STATIC / 'icons' / 'icon.svg').read_text(encoding='utf-8').startswith('<svg'))
 
@@ -74,7 +81,7 @@ class Files(unittest.TestCase):
 
     def test_registration_only_on_https_or_localhost(self):
         html = (STATIC / 'index.html').read_text(encoding='utf-8')
-        guard = "location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname)"
+        guard = "location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)"
         self.assertIn(guard, html)
         # the registration comes after the guard, and nowhere else
         self.assertLess(html.index(guard), html.index('serviceWorker.register'))

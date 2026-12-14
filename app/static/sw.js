@@ -19,7 +19,7 @@ self.addEventListener('fetch', event => {
   const req = event.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname === '/health') return;  // the network handles it
   event.respondWith(fetch(req).then(res => {
-    if (res.ok && res.type === 'basic') { const kopie = res.clone(); caches.open(CACHE).then(c => c.put(req, kopie)); }
+    if (res.ok && res.type === 'basic') { event.waitUntil(caches.open(CACHE).then(c => c.put(req, res.clone())).catch(() => {})); }
     return res;
   }).catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || (req.mode === 'navigate' ? caches.match('/index.html') : Response.error()))));
 });

@@ -237,7 +237,7 @@
 <script src="i18n.js"></script>
 <script>
   // service workers only work on https or localhost; over plain http on the LAN this is a normal page
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* the page works without it */ });
   }
 </script>
