@@ -805,10 +805,6 @@ class Smoke(test_control.ServerCase, Base):
         self.assertIsNone(self.fresh_state().cache)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class SocUnknown(Base):
     def test_unknown_soc_holds_whatever_the_command(self):
         for reading, error in ((battery(None), None), (None, DriverError('battery did not answer'))):
@@ -903,3 +899,7 @@ class HoldsLastPower(Base):
         ):
             self.assertEqual(entry.main([]), 0)
         stop.assert_called_once()
+
+
+if __name__ == '__main__':
+    unittest.main()
