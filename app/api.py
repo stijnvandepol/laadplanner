@@ -381,7 +381,7 @@ def api_overzicht():
     now = datetime.now(timezone.utc)
     with db() as con:
         cfg = settings.read_profile(con, kv_lees)
-        plan, plan_t = kv_lees(con, 'plan')
+        plan, _ = kv_lees(con, 'plan')
         status, _ = kv_lees(con, 'status')
         laatste, _ = kv_lees(con, 'laatste_ontvangst')
         score, _ = kv_lees(con, 'score', {})
@@ -389,7 +389,7 @@ def api_overzicht():
     if isinstance(status, dict):
         status = {**status, 'accus': eigen_accus(status, cfg)}
     return overview.build(
-        now=now, plan=plan, plan_t=plan_t, status=status, score_today=(score or {}).get(lokale_dag(now)),
+        now=now, plan=plan, status=status, score_today=(score or {}).get(lokale_dag(now)),
         batteries=[(b.name, b.capacity_kwh) for b in cfg.batteries], checks=api_status_lijst()['controles'],
         last_receipt=laatste, override=state['override'], strategy=state['strategie'])
 

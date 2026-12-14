@@ -81,8 +81,10 @@ def _today(score: Any) -> dict[str, Any]:
     cost, without = _number(score.get('k')), _number(score.get('kZ'))
     saving = round(without - cost, 2) if cost is not None and without is not None else None
     quarters = _number(score.get('n'))
-    return {'besparing': saving, 'kosten': cost, 'zonder_accu': without,
-            'kwartieren': int(quarters) if quarters is not None and quarters > 0 else 0}
+    measured = int(quarters) if quarters is not None and quarters > 0 else 0
+    if not measured:  # a fresh score day starts at zeros; nothing measured yet is not a saving of 0.00
+        return {'besparing': None, 'kosten': None, 'zonder_accu': None, 'kwartieren': 0}
+    return {'besparing': saving, 'kosten': cost, 'zonder_accu': without, 'kwartieren': measured}
 
 
 def _health(checks: Any) -> dict[str, Any]:
@@ -103,12 +105,17 @@ def _age(now: datetime, last_receipt: Any) -> dict[str, Any]:
     return {'minuten': minutes, 'oud': minutes > conf.ONTVANGST_OUD_MIN}
 
 
-def build(*, now: datetime, plan: Any, plan_t: str | None, status: Any, score_today: Any,
+def build(*, now: datetime, plan: Any, status: Any, score_today: Any,
           batteries: list[tuple[str, float]], checks: list[dict], last_receipt: str | None, override: Any,
           strategy: str) -> dict[str, Any]:
     """The glance data. `batteries` are the profile's (name, capacity kWh); `status` already carries those names.
-    `plan_t` (when the plan was stored) is accepted for the caller's benefit; staleness follows from the plan rows."""
+
+    `toestand.tot` None means 'until the end of the plan' (no later quarter with another action). A plan without a
+    row for the current quarter (old plan) gives no action. `totaal_soc` only counts batteries that report a soc:
+    `accus_gemeten` of `accus_totaal` say how many that is. Staleness of the data is in `actueel`."""
     now = now if now.tzinfo else now.replace(tzinfo=UTC)
     accus, total = _batteries(status, batteries)
+    measured = sum(a['soc'] is not None for a in accus)
     return {'toestand': _state(now, plan, status, override, strategy), 'accus': accus, 'totaal_soc': total,
+            'accus_gemeten': measured, 'accus_totaal': len(accus),
             'vandaag': _today(score_today), 'gezondheid': _health(checks), 'actueel': _age(now, last_receipt)}

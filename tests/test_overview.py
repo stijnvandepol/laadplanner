@@ -33,7 +33,6 @@ def build(**kwargs) -> dict:
     args = {
         'now': NOW,
         'plan': None,
-        'plan_t': None,
         'status': None,
         'score_today': None,
         'batteries': BATTERIES,
@@ -71,6 +70,7 @@ class Overview(unittest.TestCase):
         self.assertEqual([a['naam'] for a in out['accus']], ['accu-1', 'accu-2'])
         self.assertTrue(all(a['soc'] is None and a['w'] is None and a['richting'] is None for a in out['accus']))
         self.assertIsNone(out['totaal_soc'])
+        self.assertEqual((out['accus_gemeten'], out['accus_totaal']), (0, 2))
 
     def test_current_action_runs_until_the_next_change(self):
         out = build(
@@ -135,6 +135,18 @@ class Overview(unittest.TestCase):
         out = build(score_today={'k': 2.5, 'kZ': 2.0, 'n': 10})
         self.assertEqual(out['vandaag']['besparing'], -0.5)
 
+    def test_a_fresh_score_day_with_nothing_measured_has_no_saving(self):
+        zeros = {'k': 0, 'kZ': 0, 'n': 0}
+        expected = {'besparing': None, 'kosten': None, 'zonder_accu': None, 'kwartieren': 0}
+        self.assertEqual(build(score_today=zeros)['vandaag'], expected)
+        self.assertEqual(build(score_today={'k': 0, 'kZ': 0})['vandaag'], expected)
+        measured = build(score_today={'k': 0.4, 'kZ': 0.1, 'n': 2})['vandaag']
+        self.assertEqual((measured['besparing'], measured['kwartieren']), (-0.3, 2))
+
+    def test_partial_total_is_counted(self):
+        out = build(status={'accus': [{'naam': 'accu-1', 'soc': 40}]})
+        self.assertEqual((out['accus_gemeten'], out['accus_totaal']), (1, 2))
+
     def test_saving_with_missing_or_bad_numbers_is_none(self):
         for score in ({}, {'k': 1}, {'k': None, 'kZ': 2}, {'k': float('nan'), 'kZ': 1}, {'k': 'x', 'kZ': 1}):
             out = build(score_today=score)
@@ -177,9 +189,17 @@ class OverviewApi(unittest.TestCase):
 
     def test_fresh_install_answers_with_empty_fields(self):
         out = api.api_overzicht()
-        self.assertEqual(out['toestand']['actie'], None)
-        self.assertEqual(out['gezondheid']['staat'] in ('wacht', 'fout', 'waarschuwing'), True)
-        self.assertTrue(out['actueel']['oud'])
+        self.assertEqual(out['toestand'], {'actie': None, 'reden': None, 'tot': None, 'handmatig': False})
+        self.assertEqual(
+            sorted((a['naam'], a['soc'], a['w'], a['richting']) for a in out['accus']),
+            [('accu-1', None, None, None), ('accu-2', None, None, None)],
+        )
+        self.assertEqual((out['totaal_soc'], out['accus_gemeten'], out['accus_totaal']), (None, 0, 2))
+        self.assertEqual(out['vandaag'], {'besparing': None, 'kosten': None, 'zonder_accu': None, 'kwartieren': 0})
+        # nothing ever received: the script check is an error, and it is the first open item
+        self.assertEqual(out['gezondheid']['staat'], 'fout')
+        self.assertEqual(out['gezondheid']['eerste'], {'id': 'script', 'staat': 'fout'})
+        self.assertEqual(out['actueel'], {'minuten': None, 'oud': True})
         json.dumps(out, allow_nan=False)
 
     def test_aliased_batteries_show_once_under_the_profile_name(self):
