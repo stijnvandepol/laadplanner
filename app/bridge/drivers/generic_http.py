@@ -3,8 +3,11 @@
 Settings: ``role`` (meter | solar | battery, default battery), ``read_url``,
 ``json_paths`` (name -> dotted path, numeric list indexes allowed, e.g.
 ``{"soc": "data.soc", "w": "data.points.0.power"}``), ``write_url``,
-``write_method`` (default POST) and ``write_body`` in which ``{watt}`` is
-replaced by an integer. No other templating. Only http and https URLs.
+``write_method`` (default POST) and ``write_body``. In ``write_url`` and
+``write_body`` the literal ``{watt}`` is replaced by an integer (so a GET with
+the power in the URL works); nothing else is templated. Only http and https
+URLs. A battery on this driver keeps its last power until it gets a new one
+(``HOLDS_LAST_POWER``): choose a device with a timeout of its own if you can.
 The names in ``json_paths`` are the read keys of the role (battery ``w`` is
 + = charging; meter ``net_w`` is + = import). A meter may also give its phase
 currents one by one as ``phase_l1_a``, ``phase_l2_a`` and ``phase_l3_a``; they
@@ -21,6 +24,8 @@ import urllib.request
 
 from . import OPENER, PHASE_KEYS, READ_KEYS, ROLES, TIMEOUT_S, Driver, DriverError, dig, field, number, to_watt
 
+WATT = '{watt}'
+
 
 def _check_url(url: str, what: str) -> str:
     url = str(url or '').strip()
@@ -32,6 +37,7 @@ def _check_url(url: str, what: str) -> str:
 
 class GenericHttp(Driver):
     TESTED = False
+    HOLDS_LAST_POWER = True  # a plain HTTP device has no expiry of its own
 
     def __init__(self, settings: dict):
         super().__init__(settings)
@@ -40,7 +46,11 @@ class GenericHttp(Driver):
         if self.ROLE not in ROLES:
             raise DriverError(f'role must be one of {", ".join(ROLES)}')
         self.read_url = _check_url(s.get('read_url'), 'read_url') if s.get('read_url') else None
-        self.write_url = _check_url(s.get('write_url'), 'write_url') if s.get('write_url') else None
+        self.write_url = None
+        if s.get('write_url'):
+            template = str(s.get('write_url')).strip()
+            _check_url(template.replace(WATT, '0'), 'write_url')  # the scheme check on the template as it will be sent
+            self.write_url = template
         paths = s.get('json_paths') or {}
         if isinstance(paths, str):
             try:
@@ -67,7 +77,7 @@ class GenericHttp(Driver):
             field('role', 'Role (meter, solar or battery)', 'text', 'battery', False),
             field('read_url', 'URL to read (http or https)', 'text', None, True),
             field('json_paths', 'Value paths as JSON, e.g. {"soc": "data.soc", "w": "data.power"}', 'text', None, True),
-            field('write_url', 'URL to set power (batteries)', 'text', None, False),
+            field('write_url', 'URL to set power (batteries); {watt} becomes an integer', 'text', None, False),
             field('write_method', 'Method to set power', 'text', 'POST', False),
             field('write_body', 'Body to set power; {watt} becomes an integer', 'text', None, False),
         ]
@@ -105,5 +115,5 @@ class GenericHttp(Driver):
         if not self.write_url:
             raise DriverError('no write_url configured')
         w = to_watt(watt)
-        body = self.write_body.replace('{watt}', str(w)) if self.write_body else None
-        self._request(self.write_url, self.write_method, body)
+        body = self.write_body.replace(WATT, str(w)) if self.write_body else None
+        self._request(self.write_url.replace(WATT, str(w)), self.write_method, body)

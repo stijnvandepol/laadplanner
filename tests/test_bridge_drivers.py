@@ -205,6 +205,18 @@ class GenericHttpTest(unittest.TestCase):
         with self.assertRaises(DriverError):
             make('generic_http', self.settings(write_url=None)).set_power(0)
 
+    def test_watt_in_the_write_url(self):
+        d = make('generic_http', self.settings(write_url=self.fake.url + '/set?w={watt}&x={y}', write_method='GET'))
+        d.set_power(-1200.4)
+        self.assertEqual(self.fake.requests[-1][:2], ('GET', '/set?w=-1200&x={y}'))
+        for bad in ('ftp://127.0.0.1/{watt}', '{watt}://h/x', 'http:///{watt}'):
+            with self.subTest(bad=bad), self.assertRaises(DriverError):
+                make('generic_http', self.settings(write_url=bad))
+
+    def test_holds_last_power(self):
+        self.assertTrue(drivers.REGISTRY['generic_http'].HOLDS_LAST_POWER)
+        self.assertFalse(drivers.REGISTRY['marstek_udp'].HOLDS_LAST_POWER)  # passive mode expires by itself
+
     def test_meter_phases_one_by_one(self):
         self.fake.routes['/meter'] = {'p': 900, 'l1': 3.5, 'l3': 'x'}
         paths = {'net_w': 'p', 'phase_l1_a': 'l1', 'phase_l2_a': 'nope', 'phase_l3_a': 'l3'}

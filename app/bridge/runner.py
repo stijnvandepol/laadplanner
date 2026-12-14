@@ -13,7 +13,12 @@ secrets (user info, query string) before they reach a log line or report.
 
 Stricter than the Homey script: when no phase current is known (no meter, meter failed, or a meter without phases)
 the fuse cannot be checked, so a LADEN command is replaced by a hold at 0 W with the report
-'zekering onbekend, laden gestopt'. Discharging and following the house are unchanged.
+'zekering onbekend, laden gestopt'. Discharging and following the house are unchanged. A battery whose state of
+charge is unknown (read failed or no value) is held at 0 W whatever the command ('soc onbekend, accu vastgehouden').
+
+A battery whose driver keeps its last power (``HOLDS_LAST_POWER``, e.g. generic_http) gets one 0 W hold when a live
+bridge is switched to trial by the dashboard and when it is no longer commanded; ``hold_batteries`` does that (the
+entry point also calls it on a graceful stop).
 """
 
 from __future__ import annotations
@@ -31,6 +36,8 @@ REPORT_REPEAT_MS = 6 * 3600 * 1000
 NO_STEER = ' (proef: dashboard staat op niet sturen)'
 FUSE_UNKNOWN_NOTE = ' (zekering onbekend)'
 FUSE_UNKNOWN_REPORT = 'zekering onbekend, laden gestopt'
+SOC_UNKNOWN_NOTE = ' (soc onbekend)'
+SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
 
 
 class ConfigError(Exception):
@@ -154,11 +161,34 @@ class _Cycle:
         self.state.reported = reported
 
 
-def _save(state) -> None:
+def save_state(state) -> None:
+    """Save the state file; a failure is logged, never raised."""
     try:
         state.save()
     except (OSError, TypeError, ValueError) as e:
         log.error('bridge state not saved (%s): %s', state.path, e)
+
+
+_save = save_state
+
+
+def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list[str]:
+    """Send one 0 W hold to each named battery whose driver keeps its last power (``HOLDS_LAST_POWER``). A failure is
+    reported, never raised. Returns the names that were held."""
+    reporter = _Cycle(state, now, True)
+    held = []
+    for name in names:
+        driver = (drivers or {}).get(name)
+        if driver is None or not getattr(driver, 'HOLDS_LAST_POWER', False):
+            continue
+        try:
+            driver.set_power(0)
+        except Exception as e:  # noqa: BLE001 - one battery failing does not stop the others
+            reporter.report(f'{name} niet op 0 W gezet ({why}): {_describe(e)}')
+            continue
+        held.append(name)
+        log.info('%s held at 0 W (%s)', name, why)
+    return held
 
 
 def run_cycle(
@@ -169,6 +199,14 @@ def run_cycle(
         raise ValueError(f'unknown mode {mode!r}')
     cycle = _Cycle(state, now, live)
     quarter = quarter_of(now)
+    steer_before = state.steer
+    accus = drivers.get('accus') or {}
+
+    def release_on_trial() -> None:
+        # a live bridge that the dashboard just switched to trial leaves no battery on its last power
+        if live and steer_before is not False and state.steer is False:
+            hold_batteries(accus, list(accus), state, now, 'dashboard zet sturen uit')
+
     try:
         batteries, problems = battery_configs(config)
     except ConfigError as e:
@@ -188,6 +226,9 @@ def run_cycle(
         if live and isinstance(changed.get('sturen'), bool):  # a status answer only sets the flag, never clears it
             state.steer = changed['sturen']
         if not isinstance(changed.get('opdrachten'), list):
+            if state.steer != steer_before:  # remembered at once, not only after the next step
+                release_on_trial()
+                _save(state)
             return _log(f'Status {cycle.now.strftime("%H:%M")} UTC | no change')
 
     for text in problems:
@@ -268,6 +309,13 @@ def run_cycle(
             tail = "accu's op AUTO (volgen het huis)" if answer['plan'] is None else 'verder met het bewaarde plan'
             cycle.report(f'container niet gebruikt ({cause}), {tail}')
 
+    release_on_trial()
+    stale = [n for n in state.previous if n not in names]  # commanded before, not any more (e.g. no limits)
+    if live and stale:
+        hold_batteries(accus, stale, state, now, 'niet meer aangestuurd')
+        state.previous = {k: v for k, v in state.previous.items() if k not in stale}
+        previous = {k: v for k, v in previous.items() if k not in stale}
+
     # ---------- 3. check ----------
     # The dashboard's "do not steer" holds until an answer says otherwise, also for a fallback (which carries no
     # flag); a deliberate step beyond the Homey script, pinned in docs/protocol-v1.md.
@@ -286,6 +334,12 @@ def run_cycle(
         ],
         answer=answer,
     )
+    soc_unknown = {cfg.name for cfg, r in measured if r['soc'] is None}
+    for i, c in enumerate(decision.commands):  # stricter than the Homey script: never steer a battery blind
+        if c.name in soc_unknown:
+            decision.commands[i] = safety.Command(c.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE)
+            decision.codes.append('soc_unknown')
+            decision.reports.append(f'{c.name}: {SOC_UNKNOWN_REPORT}')
     if not any(p is not None for p in phases):  # stricter than the Homey script: never charge blind on the fuse
         charging = [c for c in decision.commands if c.action == 'LADEN' and c.power_w > 0]
         for c in charging:
@@ -308,7 +362,7 @@ def run_cycle(
             if command.kind != 'power':
                 raise DriverError(f'command {command.kind} is not available in the bridge')
             if cycle.live:
-                (drivers.get('accus') or {}).get(cfg.name, _Broken('no driver')).set_power(command.power_w)
+                accus.get(cfg.name, _Broken('no driver')).set_power(command.power_w)
             previous[cfg.name] = command.action
             done.append(f'{cfg.name} {command.action}{command.note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other

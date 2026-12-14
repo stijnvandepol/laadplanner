@@ -104,6 +104,9 @@ class Driver:
 
     ROLE = 'battery'
     TESTED = False
+    # True for a battery that keeps its last power until told otherwise (no expiry of its own). The bridge sends it
+    # a 0 W hold when it stops, when the dashboard switches it to trial and when the battery leaves the configuration.
+    HOLDS_LAST_POWER = False
 
     def __init__(self, settings: dict):
         self.settings = dict(settings or {})

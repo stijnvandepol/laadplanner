@@ -121,6 +121,16 @@ class Unit(unittest.TestCase):
                     NAMES,
                 )
 
+    def test_watt_in_the_write_url_is_checked_at_save_time(self):
+        def battery(url):
+            settings = {'read_url': 'http://192.0.2.20/s', 'json_paths': '{"soc": "soc"}', 'write_url': url}
+            return {'accus': [{'naam': 'accu-1', 'driver': 'generic_http', 'settings': settings}]}
+
+        out = bridgeconf.clean(battery('http://192.0.2.20/set?w={watt}'), NAMES)
+        self.assertEqual(out['accus'][0]['settings']['write_url'], 'http://192.0.2.20/set?w={watt}')
+        with self.assertRaises(bridgeconf.Invalid):
+            bridgeconf.clean(battery('ftp://192.0.2.20/{watt}'), NAMES)
+
     def test_masked_value_without_stored_secret_is_refused(self):
         new = {'accus': [{'naam': 'accu-1', 'driver': 'with_password', 'settings': {'host': 'h', 'secret': '***'}}]}
         old = {'accus': [{'naam': 'accu-1', 'driver': 'marstek_udp', 'settings': {'host': 'h', 'secret': 'pw'}}]}
