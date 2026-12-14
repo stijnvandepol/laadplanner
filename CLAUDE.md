@@ -23,8 +23,8 @@ python tests/tools/compare_fixtures.py               # Python planner vs the Jav
 `python -m unittest tests.test_x` does not work: the tests import `fixture_adapter` and `planner` through paths set up
 by `discover -s tests`. From inside `tests/`, `python -m unittest test_control` works.
 
-Lint (CI pins `ruff==0.15.7`): `ruff check app tests` and `ruff format app/planner tests`. Formatting applies to
-`app/planner` and `tests` only, not to `app/server.py`. CI also syntax-checks `app/static/*.js` and builds the Docker image.
+Lint (CI pins `ruff==0.15.7`): `ruff check app tests` and `ruff format app/planner app/bridge tests`. Formatting
+applies to `app/planner`, `app/bridge` and `tests` only, not to `app/server.py`. CI also syntax-checks `app/static/*.js` and builds the Docker image.
 
 Run the dashboard locally (needs internet for prices and weather unless `DASHBOARD_SCHADUW=0`):
 

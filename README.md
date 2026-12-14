@@ -52,7 +52,7 @@ a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 | Meter and solar | Any Homey device with `measure_power` | Phase currents are needed for the fuse check. |
 | Without Homey (bridge) | Marstek Venus over the local UDP API (`marstek_udp`) | **Not tested on a device**; the sign conventions are unverified. Trial first. See [`docs/bridge.md`](docs/bridge.md). |
 | | HomeWizard P1 meter, local API v1 (`homewizard_p1`) | **Not tested on a device.** |
-| | Any device with a JSON-over-HTTP API (`generic_http`) | **Not tested on a device.** Readings and commands by URL. |
+| | Any device with a JSON-over-HTTP API (`generic_http`) | **Not tested on a device.** Readings and commands by URL. Such a battery keeps its last power: the bridge sends a 0 W hold when it stops or is set to trial, but a crash or power loss cannot, so prefer a device with a timeout of its own. |
 | Smart home | Homey Pro with HomeyScript | A real Homey app was researched: [`docs/homey-app.md`](docs/homey-app.md). Protocol: [`docs/protocol-v1.md`](docs/protocol-v1.md). |
 
 A new battery is a driver of a few lines in [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js) (`read`, `auto`,

@@ -26,6 +26,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The Status check of the link says *bridge* when the last message came from the bridge (`koppeling: "bridge <version>"`).
 - Without phase currents (no meter, meter failed, or a meter without phases) the bridge replaces a LADEN command by a
   hold at 0 W with the report `zekering onbekend, laden gestopt`; stricter than the Homey script.
+- The bridge holds a battery with an unknown state of charge at 0 W (`soc onbekend, accu vastgehouden`), and sends a
+  0 W hold to a battery whose driver keeps its last power (`generic_http`) when it stops, when the dashboard switches
+  it to trial and when the battery is no longer configured.
+- `generic_http` replaces `{watt}` in `write_url` too, so a device that takes its power by GET works.
 
 ### Fixed
 - `homey/Accu-Uitvoerder.js` dropped `sturen` from a status answer, so a dashboard set to "niet sturen" did not stop
@@ -34,7 +38,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Security
 - The bridge never follows HTTP redirects and ignores proxy environment variables.
 - URL secrets (user info, query string) and the token are scrubbed from bridge logs and reports; the state file is
-  created with mode 0600; passwords of drivers are masked in the dashboard.
+  created with mode 0600. Settings of the kind `password` are masked in the dashboard, but no built-in driver has
+  such a setting yet: URLs and bodies (for example of `generic_http`, which may hold a token) are visible to anyone
+  with the dashboard password.
 
 ## [1.0.3] - 2026-12-13
 

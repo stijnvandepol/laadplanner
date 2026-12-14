@@ -37,7 +37,27 @@ time, never both on the same batteries.
      `Bridge 2026-12-14T10:15 UTC | PROEF, niets aangestuurd | container | accu-1 LADEN`, and a status line per
      minute. Reports (Dutch) show up as `report: ...` lines, each text at most once per 6 hours.
 5. **Go live.** When the readings and the decisions look right, set `BRIDGE_LIVE=1` and run
-   `docker compose up -d` again. The log then says `LIVE`.
+   `docker compose up -d` again. The log then says `LIVE`. Do the checks of the first live run below before you
+   trust the plan.
+
+A bridge in trial still **sends its measurements**, and the container stores them as it does for a live link. Next to
+a live Homey script that means two steps per quarter and doubled history and learning data. Turn one of them off, or
+accept that for a short test.
+
+## The first live run (Marstek)
+
+What is **not verified on hardware** for `marstek_udp`: the sign of `bat_power` (read) and of `passive_cfg.power`
+(command), the scale of `bat_temp` (degrees or tenths), the units of the energy counters (Wh assumed) and the UDP
+source port the battery answers from (the bridge only accepts replies from the configured address and port).
+
+1. Run in trial first and compare the readings in the log and on the dashboard with the Marstek app: state of charge,
+   power and its sign (+ = charging), temperature.
+2. Set `BRIDGE_LIVE=1`. In the dashboard set a manual override **LADEN for 5 minutes**, at a low state of charge.
+   Watch the meter: the import must rise by about the battery power, and the battery must report charging.
+3. Do the same for discharging: an override **AUTO** while the house draws power (the battery then follows the house
+   and must deliver), or a planned ONTLADEN quarter. The import must fall by about the battery power.
+4. **If the direction is reversed, stop the bridge at once** (`docker compose stop bridge`) and report it in a
+   [GitHub issue](https://github.com/stijnvandepol/laadplanner/issues) with the log lines. Only then trust the plan.
 
 The environment of the bridge:
 
@@ -72,7 +92,7 @@ Settings per driver (the same keys the Start tab asks for):
 |---|---|
 | `marstek_udp` | `host` (required), `port` (default 30000), `local_port` (default 0 = any) |
 | `homewizard_p1` | `host` (required; address or name, no path) |
-| `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url`, `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
+| `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url` (may hold `{watt}`), `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
 
 ### Marstek (`marstek_udp`)
 
@@ -85,7 +105,10 @@ Settings per driver (the same keys the Start tab asks for):
 - AUTO is done by the bridge itself ("follow the house") in passive mode, as the Homey script does for a Marstek: the
   battery's own AUTO is not reliable on all firmware. A native AUTO is not available in the bridge.
 - A command is sent as a passive-mode power with a countdown of 960 s, after which the battery leaves passive mode
-  by itself; the bridge renews it every quarter.
+  by itself; the bridge renews it every quarter. So a stopped or crashed bridge leaves no Marstek on its last power.
+- The temperature comes from a second call (`Bat.GetStatus`). When that call fails the temperature is unknown and
+  **the cold stop (no charging below 1 degree) cannot apply**; nothing is reported for it. In frost, watch the
+  temperature in the log.
 
 ### HomeWizard P1 (`homewizard_p1`)
 
@@ -109,8 +132,8 @@ read_url:   http://192.0.2.10/status
 json_paths: {"net_w": "power.total", "phase_l1_a": "current.0", "phase_l2_a": "current.1", "phase_l3_a": "current.2"}
 ```
 
-A battery that takes its power by URL (`{watt}` is replaced by a whole number, + = charging, - = discharging, 0 = hold;
-nothing else is replaced):
+A battery that takes its power by URL (`{watt}` in `write_url` and `write_body` is replaced by a whole number,
++ = charging, - = discharging, 0 = hold; nothing else is replaced; the URL is checked with `{watt}` as 0):
 
 ```
 role:         battery
@@ -120,6 +143,14 @@ write_url:    http://192.0.2.20/api/power
 write_method: POST
 write_body:   {"power_w": {watt}}
 ```
+
+Or with the power in the URL: `write_url: http://192.0.2.20/api/power?w={watt}` and `write_method: GET`.
+
+**A generic battery keeps its last power.** A plain HTTP device has no expiry of its own: if nothing changes it, it
+keeps charging or discharging. The bridge therefore sends it one 0 W hold when the bridge stops (SIGTERM, `docker
+compose stop`), when the dashboard sets it to trial (`sturen: false`) and when the battery is removed from the
+configuration. A crash, a power loss or a lost network cannot do this. Choose a device with a timeout of its own if
+you can (a Marstek in passive mode has one).
 
 **Security:** the URLs and the body may contain a token or password. They are stored in the container's database and
 shown in the dashboard to anyone who has the dashboard password (only passwords of drivers that have a password-type
@@ -134,19 +165,25 @@ The bridge applies the same rules as the Homey script, and they always win over 
 - the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
   a battery can only lower it);
 - no charging from the grid when the battery is too cold (below 1 degree);
-- an answer of the container with a command past its `geldig_tot` is not used (the fallback applies instead);
+- a step answer of the container with a command past its `geldig_tot` is not used (the fallback applies instead);
+  a status answer is not checked for it;
 - no meter value: a battery on AUTO holds at 0 W (`geen meterwaarde, accu vastgehouden op 0 W`);
 - a battery that sends nothing for more than 15 minutes, or does not charge or deliver when asked, gives a report;
 - one battery failing never stops the other.
 
-Stricter than the Homey script: **when the fuse state is unknown, the bridge does not charge.** That is the case
-without a meter, when the meter cannot be read, or when it gives no phase currents. A LADEN command then becomes a hold
-at 0 W with the report "zekering onbekend, laden gestopt". Discharging and following the house continue.
+Stricter than the Homey script:
+
+- **When the fuse state is unknown, the bridge does not charge from the grid.** That is the case when all phase
+  currents are unknown: without a meter, when the meter cannot be read, or when it gives no phase currents (one known
+  phase is enough). A LADEN command then becomes a hold at 0 W with the report "zekering onbekend, laden gestopt".
+  Discharging continues, and so does following the house, including storing a solar surplus (that is not held).
+- **When the state of charge of a battery is unknown** (its reading failed or has no value), that battery is held at
+  0 W whatever the command, with the report "<naam>: soc onbekend, accu vastgehouden".
 
 **Trial.** A trial (`BRIDGE_LIVE` not `1`) measures, asks, decides and logs, but commands nothing and stores no last
 action or plan. The dashboard can also say "niet sturen" (the `sturen` flag, see [`protocol-v1.md`](protocol-v1.md)):
 a bridge running live then behaves as a trial and remembers it, also across a restart and while the container is down,
-until the dashboard says otherwise.
+until the dashboard says otherwise. The flag is saved as soon as a step or status answer carries it.
 
 **Fallback.** When the container cannot be used (down, wrong answer, clock more than 5 minutes off), the bridge keeps
 using the plan it received last for at most two hours, and after that puts the batteries on AUTO, which here means
