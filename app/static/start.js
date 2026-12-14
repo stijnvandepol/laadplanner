@@ -3,7 +3,13 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const { t } = window.I18N;
-  const el = (soort, eigenschappen, ...kinderen) => { const e = Object.assign(document.createElement(soort), eigenschappen || {}); e.append(...kinderen); return e; };
+  const el = (soort, eigenschappen, ...kinderen) => {
+    const e = document.createElement(soort);
+    // aria-*, role and for are attributes, not properties: setting them as properties does nothing
+    for (const [k, v] of Object.entries(eigenschappen || {})) { if (k.startsWith('aria-') || k === 'role' || k === 'for') e.setAttribute(k, v); else e[k] = v; }
+    e.append(...kinderen);
+    return e;
+  };
   const haal = async pad => { const r = await fetch(pad, { cache: 'no-store' }); if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); return r.json(); };
   const post = (pad, body) => fetch(pad, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(body) });
 
@@ -95,7 +101,7 @@
         if (bewaard != null) veld.value = String(bewaard);
         else if (f.key === 'role') veld.value = rol;
         invoer[f.key] = { veld, kind: f.kind };
-        return el('label', { htmlFor: veld.id }, f.label + (f.required ? ' *' : ''), veld);
+        return el('label', { for: veld.id }, f.label + (f.required ? ' *' : ''), veld);
       }));
       if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
     };
@@ -110,7 +116,7 @@
       }
       return { driver: select.value, settings };
     };
-    const kop = el('label', { htmlFor: select.id, className: 'bridge-kop', textContent: naam });
+    const kop = el('label', { for: select.id, className: 'bridge-kop', textContent: naam });
     return { el: el('div', { className: 'bridge-rij' }, kop, select, velden), lees };
   }
 
@@ -159,22 +165,29 @@
 
     const regels = el('div');
     if (d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length)) {
-      let url = '', token = '', hint = '';
-      try { const k = await haal('/api/v1/koppeling'); url = k.url || ''; token = k.token || ''; }
-      catch (e) { hint = e.status === 403 ? t('start.bridge_token_403') : t('start.bridge_token_fout'); }
-      if (hint) regels.append(el('p', { className: 'bridge-fout', role: 'alert', textContent: hint }));
-      else {
-        const tekstRegels = ['BRIDGE_URL=' + (url || t('start.adres_onbekend')), 'BRIDGE_TOKEN=' + token, 'BRIDGE_LIVE=0'].join('\n');
+      const toon = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_toon_token') });
+      const uitvoer = el('div');
+      toon.addEventListener('click', async () => {
+        toon.disabled = true;
+        let token = '';
+        try { token = (await haal('/api/v1/koppeling')).token || ''; }
+        catch (e) {
+          toon.disabled = false;
+          uitvoer.replaceChildren(el('p', { className: 'bridge-fout', role: 'alert', textContent: t(e.status === 403 ? 'start.bridge_token_403' : 'start.bridge_token_fout') }));
+          return;
+        }
+        const tekstRegels = ['BRIDGE_URL=http://laadplanner:8080', 'BRIDGE_TOKEN=' + token, 'BRIDGE_LIVE=0'].join('\n');
         const kopieerKnop = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_kopieer') });
         kopieerKnop.addEventListener('click', async () => {
           try { await navigator.clipboard.writeText(tekstRegels); kopieerKnop.textContent = t('start.gekopieerd'); }
           catch (e2) { kopieerKnop.textContent = t('start.kopieer_mislukt'); }
           setTimeout(() => { kopieerKnop.textContent = t('start.bridge_kopieer'); }, 2500);
         });
-        regels.append(tekst('start.bridge_regels'), el('pre', { className: 'bridge-regels', textContent: tekstRegels }),
-          el('p', { className: 'knoppen' }, kopieerKnop),
-          el('p', { className: 'kaart-sub', textContent: t('start.bridge_url_noot') }));
-      }
+        toon.hidden = true;
+        uitvoer.replaceChildren(el('pre', { className: 'bridge-regels', textContent: tekstRegels }), el('p', { className: 'knoppen' }, kopieerKnop));
+      });
+      regels.append(tekst('start.bridge_regels'), el('p', { className: 'knoppen' }, toon), uitvoer,
+        el('p', { className: 'kaart-sub', textContent: t('start.bridge_url_noot') }));
       regels.append(tekst('start.bridge_proef'));
     }
 

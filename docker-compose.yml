@@ -32,10 +32,10 @@ services:
   # comment marks and put BRIDGE_TOKEN in your .env. It starts in trial (BRIDGE_LIVE=0); every driver is still
   # untested on real devices, see docs/bridge.md before you set BRIDGE_LIVE=1.
   #
-  # Linux: use `network_mode: host` so UDP discovery and devices on the LAN work.
-  #        Then BRIDGE_URL=http://127.0.0.1:8095 (the published port of the laadplanner service).
-  # Docker Desktop (macOS, Windows): keep the default network, type the IP addresses of the devices in the Start tab
-  #        and use the address of this computer in BRIDGE_URL, for example http://host.docker.internal:8095.
+  # Default network (also Docker Desktop on macOS and Windows): BRIDGE_URL=http://laadplanner:8080, the service name.
+  #        Type the IP addresses of your devices in the Start tab; UDP discovery does not cross Docker Desktop.
+  # Linux: you can use `network_mode: host` so UDP discovery and devices on the LAN work. Then
+  #        BRIDGE_URL=http://127.0.0.1:8095 (the published port of the laadplanner service).
   #
   # bridge:
   #   image: ghcr.io/stijnvandepol/laadplanner:latest

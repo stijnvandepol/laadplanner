@@ -354,6 +354,8 @@ def api_status_lijst():
         fout, _ = kv_lees(con, 'fout')
         laatste, _ = kv_lees(con, 'laatste_ontvangst')
         koppeling, _ = kv_lees(con, 'laatste_koppeling')
+        # only the link whose step was the last delivery counts; a later ingest means the old script is back
+        koppeling = koppeling['naam'] if isinstance(koppeling, dict) and koppeling.get('ontvangst') == laatste else None
         bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
         bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
         stuurt = sturing_staat(con)['stuurt']

@@ -282,23 +282,32 @@ class BridgeLinkAndForm(unittest.TestCase):
     def setUpClass(cls):
         storage.init_db()
 
-    def test_a_step_remembers_which_link_sent_it(self):
+    def bridge_link(self):
+        return [c for c in api.api_status_lijst()['controles'] if c['id'] == 'script'][0].get('link')
+
+    def now(self):
+        return datetime.now(UTC).isoformat()
+
+    def step_from(self, link):
         from unittest import mock
 
-        with (
-            mock.patch.object(ingest.control, 'step', return_value=({'gemaakt': 'x'}, None)),
-            mock.patch.object(ingest, 'verwerk'),
-        ):
-            ingest.api_stap({'koppeling': 'bridge 0.1'})
-        with storage.db() as con:
-            self.assertEqual(storage.kv_lees(con, 'laatste_koppeling')[0], 'bridge 0.1')
+        def deliver(_packet):  # what verwerk does to the delivery time
+            with storage.db() as con:
+                storage.kv_zet(con, 'laatste_ontvangst', self.now())
 
-    def test_the_status_list_names_the_bridge(self):
-        with storage.db() as con:
-            storage.kv_zet(con, 'laatste_koppeling', 'bridge 0.1')
-            storage.kv_zet(con, 'laatste_ontvangst', datetime.now(UTC).isoformat())
-        script = [c for c in api.api_status_lijst()['controles'] if c['id'] == 'script'][0]
-        self.assertEqual(script.get('link'), 'bridge')
+        with (
+            mock.patch.object(ingest.control, 'step', return_value=({'gemaakt': 'x'}, {})),
+            mock.patch.object(ingest, 'verwerk', side_effect=deliver),
+        ):
+            ingest.api_stap({'koppeling': link})
+
+    def test_a_bridge_step_shows_the_bridge_until_the_old_script_delivers_again(self):
+        self.step_from('bridge 0.1')
+        self.assertEqual(self.bridge_link(), 'bridge')
+        ingest.verwerk({'status': {'t': self.now(), 'accus': []}})
+        self.assertIsNone(self.bridge_link())
+        self.step_from('Accu-Uitvoerder 0.9')
+        self.assertIsNone(self.bridge_link())
 
     def test_the_dashboard_view_marks_untested_drivers(self):
         drivers = api.api_bridge_dashboard()['drivers']
