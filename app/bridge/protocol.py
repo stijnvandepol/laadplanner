@@ -7,6 +7,7 @@ as in the protocol (``docs/protocol-v1.md``); everything else is English. The to
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -36,8 +37,10 @@ def _describe_http_error(e: urllib.error.HTTPError) -> str:
         body = json.loads(e.read(65536).decode('utf-8', 'replace'))
         if isinstance(body, dict) and isinstance(body.get('fout'), str):
             detail = body['fout']
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         pass
+    finally:
+        e.close()
     if e.code == 401:
         return 'token rejected by the container (HTTP 401)'
     if e.code == 400 and CLOCK_TEXT in detail:
@@ -80,6 +83,8 @@ class Container:
             raise ContainerError(f'container not reachable: {type(reason).__name__}') from None
         except TimeoutError:
             raise ContainerError(f'container did not answer within {self.timeout:g} s') from None
+        except http.client.HTTPException as e:  # garbage instead of HTTP (BadStatusLine, IncompleteRead, ...)
+            raise ContainerError(f'container sent an invalid HTTP answer ({type(e).__name__})') from None
         except DriverError as e:  # refused redirect
             raise ContainerError(str(e)) from None
         except (OSError, ValueError) as e:

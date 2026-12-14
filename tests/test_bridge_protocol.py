@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -20,6 +21,15 @@ NOW_MS = int(NOW.timestamp() * 1000)
 QUARTER = '2026-12-09T09:30'
 TOKEN = 'secret-token-123'
 CLOCK_ERROR = 'de klok van de koppeling wijkt meer dan 5 minuten af'  # exact text of planner/control.py
+
+
+class QuickServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):  # HTTPServer.server_bind calls socket.getfqdn(), which can take seconds
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()[:2]
+        self.server_name, self.server_port = self.server_address
 
 
 class FakeContainer:
@@ -49,9 +59,9 @@ class FakeContainer:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server = QuickServer(('127.0.0.1', 0), Handler)
         self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -284,8 +294,6 @@ class ContainerClient(unittest.TestCase):
         self.assertNotIn(TOKEN, str(ctx.exception))
 
     def test_timeout(self):
-        import socket
-
         listener = socket.socket()
         listener.bind(('127.0.0.1', 0))
         listener.listen(1)  # accepts the connection in the kernel, never answers
@@ -321,6 +329,26 @@ class ContainerClient(unittest.TestCase):
         with self.assertRaises(ContainerError) as ctx:
             Container(fake.url, TOKEN).post('/api/v1/stap', {})
         self.assertEqual(ctx.exception.status, 503)
+
+    def test_garbage_instead_of_http(self):
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b'garbage\r\n\r\n')
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        with self.assertRaises(ContainerError) as ctx:
+            Container(f'http://127.0.0.1:{listener.getsockname()[1]}', TOKEN).post('/api/v1/stap', {})
+        thread.join(5)
+        self.assertIn('invalid HTTP answer', str(ctx.exception))
+        self.assertNotIn(TOKEN, str(ctx.exception))
 
     def test_bad_answers(self):
         fake = self.serve({'/a': (200, b'not json', {}), '/b': (200, b'[1]', {})})
