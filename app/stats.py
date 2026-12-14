@@ -12,7 +12,16 @@ Definitions (the dashboard help text repeats them):
                   afn - ter - acc + pv, solar is vPv against pv. Positive = forecast too high.
   complete day    a day before today with at least 80 measured quarters (days with 92 or 100 quarters count
                   as complete). Other days are listed but flagged and left out of the week and month totals.
-Week = the last 7 days up to today, month = the last 30. The mean solar error is the mean of the absolute errors.
+Week = the last 7 days including today, month = the last 30; only complete days count. Each total says which days it
+covers: `dagen` (complete days included), `venster_dagen` (7 / 30) and `tot` (last day included). The mean solar error
+is the mean of the absolute errors. The self-use total skips days without solar energy (pv = 0 or missing).
+
+Limits:
+  - Self-use counts energy the batteries export to the grid as exported, and it is not clamped: it can be negative.
+  - `pv` is an instantaneous solar sample taken at plan time and summed over all quarters of the day, while `ter`
+    covers the measured quarters only, so the percentage can be biased upward.
+  - Cycles are a lower bound: offsetting battery flows and flows within one quarter cancel, and a counter that is
+    missing in one quarter can create a fake step in the next.
 """
 
 from __future__ import annotations
@@ -37,7 +46,7 @@ def _round(value: float | None, digits: int) -> float | None:
 
 
 def _error_pct(forecast: float | None, measured: float | None) -> float | None:
-    if not forecast or forecast <= 0 or measured is None or measured <= 0:
+    if not forecast or measured is None or measured <= 0:
         return None
     return (forecast - measured) / measured * 100
 
@@ -66,7 +75,7 @@ def _day(day: str, today: str, record: dict, capacity: float) -> dict[str, Any]:
     }
 
 
-def _totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _totals(rows: list[dict[str, Any]], window: int, end: date | None) -> dict[str, Any]:
     full = [r for r in rows if r['volledig']]
     savings = [r['besparing'] for r in full if r['besparing'] is not None]
     cycles = [r['cycli'] for r in full if r['cycli'] is not None]
@@ -74,6 +83,9 @@ def _totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     pv = sum(r['zon_kwh'] for r in used)
     exported = sum(r['teruglevering_kwh'] for r in used)
     return {
+        'dagen': len(full),
+        'venster_dagen': window,
+        'tot': end.isoformat() if end else None,
         'besparing': _round(sum(savings), 2) if savings else None,
         'cycli': _round(sum(cycles), 2) if cycles else None,
         'eigen_verbruik_pct': _round(100 * (pv - exported) / pv, 1) if pv > 0 else None,
@@ -89,6 +101,7 @@ def build(*, score: dict[str, dict], today: str, capacities_kwh: float, days: in
         end = None
     capacity = _number(capacities_kwh) or 0.0
     rows: list[dict[str, Any]] = []
+    moments: list[date] = []
     if end is not None and isinstance(score, dict):
         start = end - timedelta(days=max(int(days), 1) - 1)
         for day in sorted(score):
@@ -98,10 +111,17 @@ def build(*, score: dict[str, dict], today: str, capacities_kwh: float, days: in
                 continue
             if start <= moment <= end and isinstance(score[day], dict):
                 rows.append(_day(day, today, score[day], capacity))
-    last = lambda n: [r for r in rows if end is not None and date.fromisoformat(r['dag']) > end - timedelta(days=n)]  # noqa: E731
+                moments.append(moment)
+
+    def last(n: int) -> list[dict[str, Any]]:
+        return [r for r, m in zip(rows, moments, strict=True) if end is not None and m > end - timedelta(days=n)]
+
     errors = [abs(r['zon_fout_pct']) for r in rows if r['volledig'] and r['zon_fout_pct'] is not None]
     return {
         'dagen': rows,
-        'totalen': {'week': _totals(last(WEEK_DAYS)), 'maand': _totals(last(MONTH_DAYS))},
+        'totalen': {
+            'week': _totals(last(WEEK_DAYS), WEEK_DAYS, end),
+            'maand': _totals(last(MONTH_DAYS), MONTH_DAYS, end),
+        },
         'zon_gemiddelde_fout_pct': _round(sum(errors) / len(errors), 1) if errors else None,
     }

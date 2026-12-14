@@ -12,6 +12,7 @@ os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
 import api  # noqa: E402
 import stats  # noqa: E402
+import storage  # noqa: E402
 
 TODAY = '2026-12-14'
 
@@ -114,6 +115,12 @@ class Completeness(unittest.TestCase):
         self.assertAlmostEqual(out['totalen']['maand']['besparing'], 29.0)
         self.assertEqual(len(build(score, days=10)['dagen']), 9)  # today has no row
 
+    def test_windows_are_explicit(self):
+        out = build({day(1): record(), day(2): record(n=40), day(10): record()})
+        self.assertEqual((out['totalen']['week']['dagen'], out['totalen']['week']['venster_dagen']), (1, 7))
+        self.assertEqual((out['totalen']['maand']['dagen'], out['totalen']['maand']['venster_dagen']), (2, 30))
+        self.assertEqual(out['totalen']['week']['tot'], TODAY)
+
     def test_totals(self):
         out = build({day(1): record(), day(2): record(pv=20, ter=4, lad=10, ont=10)})
         week = out['totalen']['week']
@@ -126,9 +133,18 @@ class MissingData(unittest.TestCase):
         out = build({})
         self.assertEqual(out['dagen'], [])
         self.assertEqual(
-            out['totalen']['week'], {'besparing': None, 'cycli': None, 'eigen_verbruik_pct': None, 'kwartieren': 0}
+            out['totalen']['week'],
+            {
+                'dagen': 0,
+                'venster_dagen': 7,
+                'tot': TODAY,
+                'besparing': None,
+                'cycli': None,
+                'eigen_verbruik_pct': None,
+                'kwartieren': 0,
+            },
         )
-        self.assertEqual(out['totalen']['maand'], out['totalen']['week'])
+        self.assertEqual((out['totalen']['maand']['venster_dagen'], out['totalen']['maand']['tot']), (30, TODAY))
         self.assertIsNone(out['zon_gemiddelde_fout_pct'])
 
     def test_day_without_gross_fields_has_no_cycles_and_breaks_nothing(self):
@@ -158,6 +174,10 @@ class MissingData(unittest.TestCase):
 
 
 class Endpoint(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        storage.init_db()
+
     def test_api_cijfers_is_plain_json(self):
         out = api.api_cijfers()
         self.assertEqual(set(out), {'dagen', 'totalen', 'zon_gemiddelde_fout_pct'})
