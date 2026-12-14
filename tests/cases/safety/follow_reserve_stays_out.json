@@ -1,0 +1,67 @@
+{
+  "name": "a battery at its reserve stays out of the follow",
+  "input": {
+    "now_minute": 31,
+    "quarter": "2026-12-09T09:30",
+    "net_w": 3000,
+    "phases_a": [
+      1,
+      1,
+      1
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 30,
+        "max_w": 2500,
+        "method": "follow",
+        "soc": 30,
+        "w": 0,
+        "temp": 4,
+        "silent_s": 10,
+        "previous": null
+      },
+      {
+        "name": "accu-2",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "soc": 50,
+        "w": 0,
+        "temp": 4,
+        "silent_s": 10,
+        "previous": null
+      }
+    ],
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "AUTO",
+          "vermogen_w": 0
+        },
+        {
+          "naam": "accu-2",
+          "actie": "AUTO",
+          "vermogen_w": 0
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "VASTHOUDEN",
+        "kind": "power",
+        "power_w": 0
+      },
+      {
+        "name": "accu-2",
+        "action": "AUTO",
+        "kind": "power",
+        "power_w": -2500
+      }
+    ]
+  }
+}
