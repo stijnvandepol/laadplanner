@@ -68,6 +68,8 @@
   }
   // the text of a driver in the select: a custom driver says so, an untested one too
   const optieTekst = (naam, d) => naam + (d.eigen ? ' (' + t('bt.eigen_badge') + ')' : d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')');
+  // the name of a saved driver that the catalogue no longer holds, else null
+  const ontbrekend = (huidig, drivers) => (huidig && typeof huidig.driver === 'string' && huidig.driver && !Object.prototype.hasOwnProperty.call(drivers || {}, huidig.driver) ? huidig.driver : null);
   // the panel shows when there is something to say: a custom driver, a load error, or a bridge that reported
   const toonPaneel = d => Boolean(d && (Object.values(d.drivers || {}).some(x => x.eigen) || (d.fouten || []).length || d.bridge_gezien));
 
@@ -208,5 +210,5 @@
     return el('div', { className: 'bt-paneel' }, ...delen);
   }
 
-  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, toonPaneel, gereedschap, paneel, stop };
+  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, toonPaneel, gereedschap, paneel, stop };
 })();

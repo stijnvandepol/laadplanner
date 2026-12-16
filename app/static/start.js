@@ -83,14 +83,18 @@
   // One driver select with the fields of the chosen driver below it. lees() gives {driver, settings} or null.
   const SLOT_ROL = { meter: 'meter', zon: 'solar', accus: 'battery' };
   let bridgeMelding = '';
+  let formBezet = false;   // the bridge form holds something unsaved or a test result
   // naam is the label shown; slotNaam the name in the config (zon-1, a battery name; null for the meter), sent with a test
   function driverRij(slot, drivers, huidig, naam, id, slotNaam) {
     const BT = window.BridgeTools;
     const rol = SLOT_ROL[slot];
     // a driver fits the slot by its role; a generic built-in driver (it has a 'role' field) fits every slot; a custom one only its own role
     const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || (!d.eigen && d.velden.some(f => f.key === 'role')));
+    // a saved driver the bridge does not report now (a broken file, say): shown as such, kept on save, never dropped silently
+    const weg = BT.ontbrekend(huidig, drivers);
     const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
       el('option', { value: '', textContent: t('start.bridge_geen') }),
+      ...(weg ? [el('option', { value: weg, selected: true, textContent: t('bt.niet_beschikbaar', { naam: weg }) })] : []),
       ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: BT.optieTekst(n, d) })));
     const velden = el('div', { className: 'formulier bridge-velden' });
     const gereedschap = el('div');
@@ -108,12 +112,14 @@
         invoer[f.key] = { veld, kind: f.kind };
         return el('label', { for: veld.id }, f.label + (f.required ? ' *' : ''), veld);
       }));
+      if (weg && select.value === weg) velden.replaceChildren(el('p', { className: 'bridge-fout', textContent: t('bt.niet_beschikbaar_uitleg') }));
       if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
       gereedschap.replaceChildren(...(d ? [BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
         hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) })] : []));
     };
     const lees = () => {
       if (!select.value) return null;
+      if (weg && select.value === weg) return { driver: weg, settings: { ...huidig.settings } };   // the server restores '***' or names the driver
       const settings = {};
       for (const [k, { veld, kind }] of Object.entries(invoer)) {
         const v = veld.value.trim();
@@ -209,7 +215,7 @@
     }
 
     const ingesteld = Boolean(d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length));
-    return stap(6, ingesteld || null, 'start.bridge_kop',
+    const kaart = stap(6, ingesteld || null, 'start.bridge_kop',
       tekst('start.bridge_tekst'),
       meter.el,
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_zon') }), zonLijst, el('p', { className: 'knoppen' }, plus),
@@ -217,6 +223,9 @@
       ...(accus.length ? accus.map(a => a.rij.el) : [tekst('start.bridge_accu_geen')]),
       el('p', { className: 'knoppen' }, opslaan), fout, melding, regels,
       window.BridgeTools.paneel(d) || el('span'));
+    // typed into, or a test or search started: the auto-refresh of app.js leaves the tab alone until the next laad()
+    for (const soort of ['input', 'change', 'click']) kaart.addEventListener(soort, e => { if (soort !== 'click' || e.target.closest('button')) formBezet = true; });
+    return kaart;
   }
 
   async function profielStap(klaar, mag) {
@@ -255,6 +264,7 @@
   }
 
   async function laad() {
+    formBezet = false;
     const [sturing, status] = await Promise.all([haal('/api/sturing'), haal('/api/status')]);
     const staat = id => (status.controles.find(c => c.id === id) || {}).staat;
     const kaarten = [];
@@ -305,5 +315,5 @@
     $('start-stappen').replaceChildren(...kaarten);
     $('start-sub').textContent = t('start.sub');
   }
-  window.Start = { laad };
+  window.Start = { laad, bezet: () => formBezet };
 })();

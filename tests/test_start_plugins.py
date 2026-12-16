@@ -57,10 +57,21 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('set_power', TOOLS)
         self.assertEqual(set(re.findall(r"soort: '(\w+)'", TOOLS)), {'test', 'zoek'})
 
-    def test_start_tab_is_not_refreshed_under_the_form(self):
+    def test_start_tab_is_not_refreshed_under_a_touched_form(self):
         app = (STATIC / 'app.js').read_text(encoding='utf-8')
         line = next(x for x in app.splitlines() if 'setInterval(' in x and 'toon(actief)' in x)
-        self.assertIn("actief !== 'start'", line)
+        self.assertIn("!(actief === 'start' && window.Start.bezet())", line)
+        self.assertIn('window.Start = { laad, bezet: () => formBezet }', START)
+        body = START.split('async function laad() {')[1]
+        self.assertTrue(body.lstrip().startswith('formBezet = false;'))
+        for kind in ("'input'", "'change'", "'click'"):
+            self.assertIn(kind, START.split('formBezet = true')[0].rsplit('for (const soort of', 1)[1])
+
+    def test_a_saved_driver_nobody_reports_is_kept_and_named(self):
+        self.assertIn("t('bt.niet_beschikbaar', { naam: weg })", START)
+        self.assertIn(
+            'if (weg && select.value === weg) return { driver: weg, settings: { ...huidig.settings } }', START
+        )
 
     def test_bridge_data_is_never_parsed_as_html(self):
         for source in (TOOLS, START):
@@ -226,6 +237,17 @@ class Decisions(unittest.TestCase):
         )
         self.assertEqual(got[:3], ['mijn_accu (bt.eigen_badge)', 'marstek_udp (start.bridge_ongetest)', 'p1'])
         self.assertEqual(got[3:], [False, True, True, True])
+
+    def test_missing_driver(self):
+        drivers = {'marstek_udp': {}, 'mijn_accu': {}}
+        got = self.run_js(
+            ['ontbrekend', {'driver': 'weg_driver', 'settings': {}}, drivers],
+            ['ontbrekend', {'driver': 'mijn_accu', 'settings': {}}, drivers],
+            ['ontbrekend', None, drivers],
+            ['ontbrekend', {'driver': ''}, drivers],
+            ['ontbrekend', {'driver': 'toString'}, drivers],
+        )
+        self.assertEqual(got, ['weg_driver', None, None, None, 'toString'])
 
 
 if __name__ == '__main__':

@@ -486,11 +486,11 @@
   "bt.kies_driver": "Choose a driver first.",
   "bt.versturen": "Sending…",
   "bt.wachten": "Waiting for the bridge…",
-  "bt.bezig": "Busy… the bridge is reading the device.",
+  "bt.bezig": "Busy… the bridge is working on it.",
   "bt.klaar": "Done.",
   "bt.reageert_niet": "The bridge does not respond: is it running and is the token right? Then try again.",
   "bt.vervangen": "Stopped: a new test or search was started.",
-  "bt.niet_gestart": "The test could not start: {fout}",
+  "bt.niet_gestart": "Could not start: {fout}",
   "bt.test_mislukt": "The device could not be read: {fout}",
   "bt.zoek_mislukt": "The search failed: {fout}",
   "bt.gelezen": "This is what the bridge read:",
@@ -543,5 +543,7 @@
   "bt.tijd.min": "{n} min ago",
   "bt.tijd.uur": "{n} h ago",
   "bt.tijd.dag": "{n} days ago",
-  "bt.tijd.onbekend": "at an unknown time"
+  "bt.tijd.onbekend": "at an unknown time",
+  "bt.niet_beschikbaar": "{naam} (driver not available)",
+  "bt.niet_beschikbaar_uitleg": "The bridge does not report this driver now, so its settings cannot be shown or tested. Check under Custom drivers below whether the file failed to load, or choose another driver. Saving with this choice only works once the bridge reports the driver again."
 }
