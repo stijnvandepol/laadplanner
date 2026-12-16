@@ -129,6 +129,11 @@ class Driver:
         """Batteries only: + = charging, - = discharging, 0 = hold."""
         raise DriverError('this driver cannot set power')
 
+    @classmethod
+    def discover(cls) -> list[dict] | None:
+        """Devices of this kind found on the local network, or None when the driver cannot search."""
+        return None
+
 
 def field(key: str, label: str, kind: str = 'text', default=None, required: bool = True) -> dict:
     return {'key': key, 'label': label, 'kind': kind, 'default': default, 'required': required}
@@ -145,9 +150,46 @@ REGISTRY: dict[str, type[Driver]] = {
 }
 
 
+# Custom drivers loaded by the bridge from its drivers folder (see custom.py); built-ins always win a name.
+_custom: dict[str, type[Driver]] = {}
+
+
+def set_custom(result_registry: dict[str, type[Driver]] | None) -> None:
+    """Replace the loaded custom drivers (a ``custom.LoadResult.registry``)."""
+    global _custom
+    _custom = dict(result_registry or {})
+
+
+def registry() -> dict[str, type[Driver]]:
+    """Built-in drivers plus the loaded custom ones; a built-in wins a name."""
+    return {**_custom, **REGISTRY}
+
+
+def _searches(cls: type[Driver]) -> bool:
+    own = getattr(cls, 'SEARCHES', None)  # set by the guard from the class it wraps
+    if own is not None:
+        return bool(own)
+    return getattr(cls.discover, '__func__', None) is not Driver.discover.__func__
+
+
+def catalogue(reg: dict[str, type[Driver]] | None = None) -> dict[str, dict]:
+    """Per driver: role, verified on hardware, custom or built-in, its settings fields and whether it can search."""
+    reg = registry() if reg is None else reg
+    return {
+        name: {
+            'rol': cls.ROLE,
+            'verified': bool(cls.TESTED),
+            'eigen': name not in REGISTRY,
+            'velden': cls.describe(),
+            'zoeken': _searches(cls),
+        }
+        for name, cls in sorted(reg.items())
+    }
+
+
 def make(name: str, settings: dict) -> Driver:
     try:
-        cls = REGISTRY[name]
-    except KeyError:
+        cls = registry()[name]
+    except (KeyError, TypeError):
         raise DriverError(f'unknown driver: {name}') from None
     return cls(settings)
