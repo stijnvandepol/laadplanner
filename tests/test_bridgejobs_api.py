@@ -645,12 +645,12 @@ class Jobs(unittest.TestCase):
             'slot': 'accus',
             'driver': 'my_bat',
             'naam': 'accu-1',
-            'settings': {'host': 'other', 'secret': '***'},
+            'settings': {'host': 'h', 'secret': '***'},
         }
         job_id = api.api_bridge_job_zet(body, nu=T0)['id']
         self.assertNotIn('hunter2', json.dumps(api.api_bridge_job(job_id, nu=T0)))
         job = api.api_bridge_job_haal(nu=T0 + 1)['job']
-        self.assertEqual(job['settings'], {'host': 'other', 'secret': 'hunter2'})
+        self.assertEqual(job['settings'], {'host': 'h', 'secret': 'hunter2'})
         self.assertNotIn('hunter2', json.dumps(self.stored_job().get('settings')))
         fout = 'login hunter2 refused at http://h/x?token=abc'
         api.api_bridge_job_resultaat({'id': job_id, 'ok': False, 'fout': fout}, nu=T0 + 2)
@@ -660,6 +660,35 @@ class Jobs(unittest.TestCase):
             self.assertNotIn(leak, text)
         self.assertIn('***', seen['resultaat']['fout'])
         self.assertNotIn('hunter2', json.dumps(self.stored_job()))  # nothing secret left in the job afterwards
+
+    def test_saved_secret_never_goes_to_a_changed_address(self):
+        self.custom_config()
+        base = {'soort': 'test', 'slot': 'accus', 'driver': 'my_bat', 'naam': 'accu-1'}
+        for settings in ({'host': '192.0.2.66', 'secret': '***'}, {'host': '', 'secret': '***'}, {'secret': '***'}):
+            with self.assertRaises(control.BadRequest) as ctx:
+                api.api_bridge_job_zet({**base, 'settings': settings}, nu=T0)
+            self.assertEqual(str(ctx.exception), bridgeconf.ADDRESS_CHANGED)
+            self.assertIsNone(self.stored_job())  # refused before anything was stored
+        # whitespace around the same address is the same address
+        api.api_bridge_job_zet({**base, 'settings': {'host': ' h ', 'secret': '***'}}, nu=T0)
+        self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['settings']['secret'], 'hunter2')
+        # a typed password with a new address is fine: nothing stored is sent
+        api.api_bridge_job_zet({**base, 'settings': {'host': '192.0.2.66', 'secret': 'new'}}, nu=T0)
+        self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['settings']['host'], '192.0.2.66')
+
+    def test_changed_url_of_a_generic_driver_does_not_get_the_secret(self):
+        item = {'driver': 'generic_http', 'naam': 'accu-1', 'settings': {'read_url': 'http://a/x', 'token': 's3'}}
+        stored_cfg = {'accus': [item]}
+        moved = {**item, 'settings': {'read_url': 'http://evil/x', 'token': '***'}}
+        same = {**item, 'settings': {'read_url': 'http://a/x', 'token': '***'}}
+        self.assertTrue(bridgeconf._address_changed(stored_cfg, 'accus', moved))
+        self.assertFalse(bridgeconf._address_changed(stored_cfg, 'accus', same))
+
+    def test_driver_without_an_address_field_restores_as_before(self):
+        stored_cfg = {'meter': {'driver': 'cloud', 'settings': {'account': 'me', 'password': 'pw1'}}}
+        item = {'driver': 'cloud', 'settings': {'account': 'other', 'password': '***'}}
+        self.assertFalse(bridgeconf._address_changed(stored_cfg, 'meter', item))
+        self.assertEqual(bridgeconf.restore_masked({'meter': item}, stored_cfg)['meter']['settings']['password'], 'pw1')
 
     def test_unsaved_device_can_be_tested(self):
         self.custom_config()

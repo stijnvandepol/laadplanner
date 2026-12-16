@@ -327,30 +327,49 @@ def settings_for_dashboard(config: dict | None, custom: Any = None) -> dict | No
     }
 
 
+def _stored_settings(stored: Any, slot: str, item: dict) -> dict:
+    """The stored settings of the same slot, name and driver, or {} (a changed driver inherits no old secrets)."""
+    stored = stored if isinstance(stored, dict) else {}
+    if slot == 'meter':
+        candidates = [stored.get('meter')]
+    else:
+        items = stored.get(slot)
+        candidates = [s for s in items if isinstance(s, dict)] if isinstance(items, list) else []
+        candidates = [s for s in candidates if s.get('naam') == item.get('naam')]
+    for c in candidates:
+        if isinstance(c, dict) and c.get('driver') == item.get('driver'):  # a malformed stored item is skipped
+            settings = c.get('settings')
+            return settings if isinstance(settings, dict) else {}
+    return {}
+
+
+# a setting that says where the device is: a restored secret may only go to the address it was saved with
+ADDRESS_KEY = re.compile(r'host|url|addr|adres|endpoint|^ip$|_ip$|^ip_', re.I)
+ADDRESS_CHANGED = 'Vul het wachtwoord opnieuw in: het adres is gewijzigd'
+
+
+def _address_changed(stored: Any, slot: str, item: dict) -> bool:
+    """True when the item holds a '***' and an address-like setting differs from the stored device (same slot, name
+    and driver). Without address-like settings nothing can be redirected, so the secret is restored as before."""
+    settings = item.get('settings') if isinstance(item.get('settings'), dict) else {}
+    if MASK not in settings.values():
+        return False
+    before = _stored_settings(stored, slot, item)
+    norm = lambda v: str(v).strip() if v is not None else ''  # noqa: E731
+    keys = {k for k in (*settings, *before) if isinstance(k, str) and ADDRESS_KEY.search(k)}
+    return any(norm(settings.get(k)) != norm(before.get(k)) for k in keys)
+
+
 def restore_masked(payload: dict, stored: dict | None) -> dict:
     """The form payload with '***' put back to the stored value of the same slot and key, so the dashboard can
     save without having to know the passwords. A '***' without a stored value for that slot, key and driver is
     refused: it must never be saved as a real password."""
     stored = stored if isinstance(stored, dict) else {}
 
-    def old(slot: str, item: dict) -> dict:
-        if slot == 'meter':
-            candidates = [stored.get('meter')]
-        else:
-            items = stored.get(slot)
-            candidates = [s for s in items if isinstance(s, dict)] if isinstance(items, list) else []
-            candidates = [s for s in candidates if s.get('naam') == item.get('naam')]
-        candidates = [c for c in candidates if isinstance(c, dict)]  # a malformed stored item is skipped
-        for c in candidates:
-            if c.get('driver') == item.get('driver'):   # a changed driver does not inherit the old secrets
-                settings = c.get('settings')
-                return settings if isinstance(settings, dict) else {}
-        return {}
-
     def fix(slot: str, item: Any):
         if not isinstance(item, dict) or not isinstance(item.get('settings'), dict):
             return item
-        before = old(slot, item)
+        before = _stored_settings(stored, slot, item)
         values = {}
         for k, v in item['settings'].items():
             if v == MASK:
@@ -402,6 +421,8 @@ def job_request(payload: Any, stored: dict | None, custom: Any = None) -> dict:
     item = {'driver': driver, 'settings': payload.get('settings') if payload.get('settings') is not None else {}}
     if name is not None:
         item['naam'] = name
+    if _address_changed(stored, slot, item):  # a saved password never goes to a newly typed or scanned address
+        raise Invalid(ADDRESS_CHANGED)
     wrapped = {'meter': item} if slot == 'meter' else {slot: [item]}
     restored = restore_masked(wrapped, stored)
     item = restored['meter'] if slot == 'meter' else restored[slot][0]
