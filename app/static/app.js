@@ -574,5 +574,5 @@
   }
   eersteTab().then(toon);
   // not under a form: a refresh would throw away what is typed (Start: only once the bridge form was touched or a test ran)
-  setInterval(() => { if (!document.hidden && actief !== 'instellingen' && !(actief === 'start' && window.Start.bezet())) toon(actief); }, 60000);
+  setInterval(() => { if (!document.hidden && window.Start.magVerversen(actief)) toon(actief); }, 60000);
 })();

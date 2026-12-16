@@ -545,5 +545,11 @@
   "bt.tijd.dag": "{n} dagen geleden",
   "bt.tijd.onbekend": "op een onbekend moment",
   "bt.niet_beschikbaar": "{naam} (driver niet beschikbaar)",
-  "bt.niet_beschikbaar_uitleg": "De bridge meldt deze driver nu niet, dus de instellingen zijn niet te tonen of te testen. Kijk hieronder bij Eigen drivers of het bestand niet geladen kon worden, of kies een andere driver. Opslaan met deze keuze lukt pas als de bridge de driver weer meldt."
+  "bt.niet_beschikbaar_uitleg": "De bridge meldt deze driver nu niet, dus de instellingen zijn niet te tonen of te testen. Kijk hieronder bij Eigen drivers of het bestand niet geladen kon worden, of kies een andere driver. Opslaan met deze keuze lukt pas als de bridge de driver weer meldt.",
+  "bt.dashboard_login": "Het dashboard vraagt opnieuw om je wachtwoord. Herlaad de pagina en probeer het opnieuw.",
+  "bt.taak_kwijt": "De taak is kwijt (misschien is er ergens anders een nieuwe gestart). Probeer het opnieuw.",
+  "bt.dashboard_stil": "Het dashboard antwoordt niet. Controleer je verbinding en probeer het opnieuw.",
+  "bt.past_niet": "{naam} (driver past niet bij dit apparaat)",
+  "bt.past_niet_uitleg": "De opgeslagen driver hoort bij een ander soort apparaat. Kies een andere driver. Opslaan met deze keuze wordt geweigerd, er gaat niets stilletjes verloren.",
+  "bt.wachtwoord_opnieuw": "Vul het wachtwoord opnieuw in: je hebt een instelling van dit apparaat gewijzigd (zoals het adres). Een opgeslagen wachtwoord gaat alleen mee met precies de opgeslagen instellingen."
 }

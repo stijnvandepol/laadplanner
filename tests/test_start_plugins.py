@@ -57,21 +57,20 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('set_power', TOOLS)
         self.assertEqual(set(re.findall(r"soort: '(\w+)'", TOOLS)), {'test', 'zoek'})
 
-    def test_start_tab_is_not_refreshed_under_a_touched_form(self):
+    def test_auto_refresh_asks_start(self):
+        # the decision itself (skip Start only while its form is touched) runs in tests/static/test_bridge_tools.js
         app = (STATIC / 'app.js').read_text(encoding='utf-8')
         line = next(x for x in app.splitlines() if 'setInterval(' in x and 'toon(actief)' in x)
-        self.assertIn("!(actief === 'start' && window.Start.bezet())", line)
-        self.assertIn('window.Start = { laad, bezet: () => formBezet }', START)
-        body = START.split('async function laad() {')[1]
-        self.assertTrue(body.lstrip().startswith('formBezet = false;'))
-        for kind in ("'input'", "'change'", "'click'"):
-            self.assertIn(kind, START.split('formBezet = true')[0].rsplit('for (const soort of', 1)[1])
+        self.assertIn('window.Start.magVerversen(actief)', line)
 
-    def test_a_saved_driver_nobody_reports_is_kept_and_named(self):
-        self.assertIn("t('bt.niet_beschikbaar', { naam: weg })", START)
-        self.assertIn(
-            'if (weg && select.value === weg) return { driver: weg, settings: { ...huidig.settings } }', START
-        )
+    def test_retype_password_refusal_is_recognised(self):
+        # the dashboard turns the server's refusal into its own words; the prefix must stay the server's
+        import bridgeconf
+
+        prefix = re.search(r"const WACHTWOORD_OPNIEUW = '([^']+)'", TOOLS).group(1)
+        self.assertTrue(bridgeconf.SECRET_RETYPE.startswith(prefix))
+        for code in ('nl', 'en'):
+            self.assertIn('bt.wachtwoord_opnieuw', catalogue(code))
 
     def test_bridge_data_is_never_parsed_as_html(self):
         for source in (TOOLS, START):
@@ -90,6 +89,9 @@ class Texts(unittest.TestCase):
         used = set(re.findall(r"\bt\('([\w.]+)'", TOOLS))
         used |= {f'bt.veld.{k}' for keys in READ_KEYS.values() for k in keys}
         used |= {f'bt.afspraak.{r}' for r in READ_KEYS} | {f'bt.rol.{r}' for r in READ_KEYS}
+        used |= {'bt.niet_beschikbaar_uitleg', 'bt.past_niet_uitleg'} | set(
+            re.findall(r"'(bt\.[\w.]+)'", TOOLS + START)
+        )
         used = {k for k in used if not k.endswith('.')}
         self.assertGreater(len(used), 40)
         for code in ('nl', 'en'):
@@ -248,6 +250,18 @@ class Decisions(unittest.TestCase):
             ['ontbrekend', {'driver': 'toString'}, drivers],
         )
         self.assertEqual(got, ['weg_driver', None, None, None, 'toString'])
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class Behaviour(unittest.TestCase):
+    """The poller, its stops and failure states, the payload and the form-touched flag, run in a fake browser."""
+
+    def test_bridge_tools_in_a_fake_browser(self):
+        out = subprocess.run(
+            [NODE, str(ROOT / 'tests' / 'static' / 'test_bridge_tools.js')], capture_output=True, text=True
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex(out.stdout, r'(\d+)/\1 passed')
 
 
 if __name__ == '__main__':

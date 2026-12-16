@@ -9,6 +9,9 @@
   const POLL_MS = 1000;        // ask for the state of the job every second
   const MAX_MS = 60000;        // the container gives the bridge 60 s; stop waiting then too
   const STIL_W = 20;           // a battery within +-20 W counts as idle, as on the Nu tab
+  const MAX_FOUTEN = 3;        // failed polls in a row before the page says the dashboard does not answer
+  // the start of the server's refusal when a saved password would go to a changed device (bridgeconf.SECRET_RETYPE)
+  const WACHTWOORD_OPNIEUW = 'Vul het wachtwoord opnieuw in';
 
   const el = (soort, eigenschappen, ...kinderen) => {
     const e = document.createElement(soort);
@@ -16,7 +19,7 @@
     e.append(...kinderen);
     return e;
   };
-  const haal = async pad => { const r = await fetch(pad, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  const haal = async pad => { const r = await fetch(pad, { cache: 'no-store' }); if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); return r.json(); };
   const post = (pad, body) => fetch(pad, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(body) });
 
   // ---------- pure helpers (tested under node) ----------
@@ -68,8 +71,14 @@
   }
   // the text of a driver in the select: a custom driver says so, an untested one too
   const optieTekst = (naam, d) => naam + (d.eigen ? ' (' + t('bt.eigen_badge') + ')' : d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')');
-  // the name of a saved driver that the catalogue no longer holds, else null
-  const ontbrekend = (huidig, drivers) => (huidig && typeof huidig.driver === 'string' && huidig.driver && !Object.prototype.hasOwnProperty.call(drivers || {}, huidig.driver) ? huidig.driver : null);
+  // the name of a saved driver that is not among the choices of its slot (not reported now, or another role), else null
+  const ontbrekend = (huidig, passend) => (huidig && typeof huidig.driver === 'string' && huidig.driver && !Object.prototype.hasOwnProperty.call(passend || {}, huidig.driver) ? huidig.driver : null);
+  // what a failed poll means: a lost login or a lost job at once, anything else (network, server error) after a few
+  function pollFout(code, aantal) {
+    if (code === 401) return 'bt.dashboard_login';
+    if (code === 404) return 'bt.taak_kwijt';
+    return aantal >= MAX_FOUTEN ? 'bt.dashboard_stil' : null;
+  }
   // the panel shows when there is something to say: a custom driver, a load error, or a bridge that reported
   const toonPaneel = d => Boolean(d && (Object.values(d.drivers || {}).some(x => x.eigen) || (d.fouten || []).length || d.bridge_gezien));
 
@@ -99,28 +108,37 @@
     } catch (e) {
       if (taak.gestopt) return;
       lopend = null;
-      status.textContent = t('bt.niet_gestart', { fout: String(e.message || e) });
+      const tekst = String(e.message || e);
+      status.textContent = '';
+      uit.replaceChildren(fout(tekst.startsWith(WACHTWOORD_OPNIEUW) ? t('bt.wachtwoord_opnieuw') : t('bt.niet_gestart', { fout: tekst })));
       return;
     }
     const begin = Date.now();
+    let fouten = 0;
+    const einde = sleutel => { lopend = null; status.textContent = t(sleutel); };
     const volgende = async () => {
       if (taak.gestopt) return;
       if (!zichtbaar(status)) { stop(); return; }      // redrawn (after a save) or another tab: nobody looks
-      let s = null;
-      try { s = await haal('/api/bridge/job?id=' + encodeURIComponent(id)); } catch (e) { s = null; }
+      let s = null, code = 0;
+      try { s = await haal('/api/bridge/job?id=' + encodeURIComponent(id)); } catch (e) { code = e.status || 0; }
       if (taak.gestopt) return;
-      if (s && s.staat === 'klaar') {
+      if (!s || typeof s !== 'object') {               // the dashboard itself did not answer: not the bridge's fault
+        fouten += 1;
+        const sleutel = pollFout(code, fouten);
+        if (sleutel || Date.now() - begin >= maxMs) { einde(sleutel || 'bt.dashboard_stil'); return; }
+        taak.timer = setTimeout(volgende, POLL_MS);
+        return;
+      }
+      fouten = 0;
+      if (s.staat === 'klaar') {
         lopend = null;
         status.textContent = s.resultaat && s.resultaat.ok ? t('bt.klaar') : '';
         render(s.resultaat || {});
         return;
       }
-      if ((s && s.staat === 'verlopen') || Date.now() - begin >= maxMs) {
-        lopend = null;
-        status.textContent = t('bt.reageert_niet');
-        return;
-      }
-      status.textContent = t(s && s.staat === 'bezig' ? 'bt.bezig' : 'bt.wachten');
+      if (s.staat === 'verlopen' && s.soort == null) { einde('bt.taak_kwijt'); return; }   // replaced or unknown id
+      if (s.staat === 'verlopen' || Date.now() - begin >= maxMs) { einde('bt.reageert_niet'); return; }
+      status.textContent = t(s.staat === 'bezig' ? 'bt.bezig' : 'bt.wachten');
       taak.timer = setTimeout(volgende, POLL_MS);
     };
     volgende();
@@ -172,22 +190,33 @@
     if (o.d.eigen) kinderen.push(el('p', { className: 'kaart-sub bt-eigen', textContent: t('bt.eigen_noot') }));
     const status = el('p', { className: 'kaart-sub bt-status', role: 'status' });
     const uit = el('div', { className: 'bt-uit' });
+    let uitSoort = null;   // what uit shows or waits for: 'test' or 'zoek'
     const test = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('bt.test') });
     test.addEventListener('click', () => {
       const item = o.lees();
       if (!item) { status.textContent = t('bt.kies_driver'); return; }
       const body = { soort: 'test', slot: o.slot, driver: item.driver, settings: item.settings };
       if (o.naam) body.naam = o.naam;    // needed to restore a saved password ('***') on the server
+      uitSoort = 'test';
       voerUit(body, status, uit, r => toonLezing(uit, o.rol, r));
     });
     const knoppen = el('div', { className: 'knoppen' }, test, el('span', { className: 'kaart-sub', textContent: t('bt.test_noot') }));
     if (o.d.zoeken) {
       const zoek = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('bt.zoek') });
-      zoek.addEventListener('click', () => voerUit({ soort: 'zoek', driver: o.driver }, status, uit, r => toonGevonden(uit, r, o.hostVeld)));
+      zoek.addEventListener('click', () => { uitSoort = 'zoek'; voerUit({ soort: 'zoek', driver: o.driver }, status, uit, r => toonGevonden(uit, r, o.hostVeld)); });
       knoppen.append(zoek);
     }
     kinderen.push(knoppen, status, uit);
-    return el('div', { className: 'bt-gereedschap' }, ...kinderen);
+    const g = el('div', { className: 'bt-gereedschap' }, ...kinderen);
+    // the form values changed: a test result (or a running test) no longer belongs to them; a search list stays
+    g.wis = () => {
+      if (uitSoort !== 'test') return;
+      if (lopend && lopend.status === status) stop();
+      uitSoort = null;
+      status.textContent = '';
+      uit.replaceChildren();
+    };
+    return g;
   }
 
   // The panel "Eigen drivers", or null when there is nothing to say
@@ -210,5 +239,5 @@
     return el('div', { className: 'bt-paneel' }, ...delen);
   }
 
-  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, toonPaneel, gereedschap, paneel, stop };
+  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, pollFout, toonPaneel, gereedschap, paneel, stop };
 })();

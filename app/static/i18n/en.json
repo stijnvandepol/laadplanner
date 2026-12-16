@@ -545,5 +545,11 @@
   "bt.tijd.dag": "{n} days ago",
   "bt.tijd.onbekend": "at an unknown time",
   "bt.niet_beschikbaar": "{naam} (driver not available)",
-  "bt.niet_beschikbaar_uitleg": "The bridge does not report this driver now, so its settings cannot be shown or tested. Check under Custom drivers below whether the file failed to load, or choose another driver. Saving with this choice only works once the bridge reports the driver again."
+  "bt.niet_beschikbaar_uitleg": "The bridge does not report this driver now, so its settings cannot be shown or tested. Check under Custom drivers below whether the file failed to load, or choose another driver. Saving with this choice only works once the bridge reports the driver again.",
+  "bt.dashboard_login": "The dashboard asks for your password again. Reload the page and try again.",
+  "bt.taak_kwijt": "The job is lost (perhaps a new one was started elsewhere). Try again.",
+  "bt.dashboard_stil": "The dashboard does not answer. Check your connection and try again.",
+  "bt.past_niet": "{naam} (driver does not fit this device)",
+  "bt.past_niet_uitleg": "The saved driver belongs to another kind of device. Choose another driver. Saving with this choice is refused; nothing is lost silently.",
+  "bt.wachtwoord_opnieuw": "Enter the password again: you changed a setting of this device (such as the address). A saved password is only sent with exactly the saved settings."
 }

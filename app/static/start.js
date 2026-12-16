@@ -91,17 +91,19 @@
     // a driver fits the slot by its role; a generic built-in driver (it has a 'role' field) fits every slot; a custom one only its own role
     const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || (!d.eigen && d.velden.some(f => f.key === 'role')));
     // a saved driver the bridge does not report now (a broken file, say): shown as such, kept on save, never dropped silently
-    const weg = BT.ontbrekend(huidig, drivers);
+    const weg = BT.ontbrekend(huidig, Object.fromEntries(keuzes));
+    const wegSoort = weg && drivers[weg] ? 'bt.past_niet' : 'bt.niet_beschikbaar';   // another role, or not reported
     const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
       el('option', { value: '', textContent: t('start.bridge_geen') }),
-      ...(weg ? [el('option', { value: weg, selected: true, textContent: t('bt.niet_beschikbaar', { naam: weg }) })] : []),
+      ...(weg ? [el('option', { value: weg, selected: true, textContent: t(wegSoort, { naam: weg }) })] : []),
       ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: BT.optieTekst(n, d) })));
     const velden = el('div', { className: 'formulier bridge-velden' });
     const gereedschap = el('div');
-    let invoer = {};
+    let invoer = {}, tools = null;
+    velden.addEventListener('input', () => { if (tools) tools.wis(); });
     const teken = () => {
       invoer = {};
-      const d = drivers[select.value];
+      const d = weg && select.value === weg ? null : drivers[select.value];
       velden.replaceChildren(...(d ? d.velden : []).map(f => {
         const bewaard = huidig && huidig.driver === select.value && huidig.settings ? huidig.settings[f.key] : undefined;
         const veld = el('input', { id: id + '-' + f.key, type: f.kind === 'password' ? 'password' : (f.kind === 'number' ? 'number' : 'text'), required: Boolean(f.required),
@@ -112,10 +114,11 @@
         invoer[f.key] = { veld, kind: f.kind };
         return el('label', { for: veld.id }, f.label + (f.required ? ' *' : ''), veld);
       }));
-      if (weg && select.value === weg) velden.replaceChildren(el('p', { className: 'bridge-fout', textContent: t('bt.niet_beschikbaar_uitleg') }));
+      if (weg && select.value === weg) velden.replaceChildren(el('p', { className: 'bridge-fout', textContent: t(wegSoort + '_uitleg') }));
       if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
-      gereedschap.replaceChildren(...(d ? [BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
-        hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) })] : []));
+      tools = d ? BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
+        hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) }) : null;
+      gereedschap.replaceChildren(...(tools ? [tools] : []));
     };
     const lees = () => {
       if (!select.value) return null;
@@ -315,5 +318,7 @@
     $('start-stappen').replaceChildren(...kaarten);
     $('start-sub').textContent = t('start.sub');
   }
-  window.Start = { laad, bezet: () => formBezet };
+  // the auto-refresh of app.js: never the settings form, and Start only while its bridge form is untouched
+  const magVerversen = tab => tab !== 'instellingen' && !(tab === 'start' && formBezet);
+  window.Start = { laad, bezet: () => formBezet, magVerversen };
 })();
