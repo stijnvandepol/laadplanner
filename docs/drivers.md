@@ -17,13 +17,16 @@ settings fields the bridge reports.
 
 1. Copy [`examples/driver_template.py`](examples/driver_template.py) (or the worked example
    [`examples/demo_meter.py`](examples/demo_meter.py)) to `./data-bridge/drivers/` next to your `docker-compose.yml`
-   and rename it, for example `my_meter.py`.
+   and rename it, for example `my_meter.py`. The template has no `NAME`, so the file name is the driver's name. The
+   demo sets `NAME = 'demo_meter'`: change or remove that line in your copy, or a second copy is refused because the
+   name is taken.
 2. Fill it in, see the contract below.
 3. Try it without the bridge: `python -m bridge.check my_meter.py host=192.168.1.20` (from the `app/` folder of a
    checkout, or `docker compose exec bridge python -m bridge.check /data/drivers/my_meter.py host=192.168.1.20`).
 4. The running bridge notices the new file by itself (within a minute) and reports the driver to the container. Open
    the dashboard, tab **Start**, step **Zonder Homey**: your driver is in the list, with its own settings form and the
-   label *eigen driver*. Use **Test dit apparaat** to read the device once.
+   label *eigen driver*. Use **Test dit apparaat** to read the device once. (The English dashboard says **Without
+   Homey**, *custom driver*, **Test this device**, **Search for devices** and *Custom drivers* for the panel.)
 5. Start in trial (`BRIDGE_LIVE=0`) and compare the readings with what the device itself shows.
 
 ## The contract
@@ -42,9 +45,9 @@ and the class has:
 | `ROLE` | `'meter'`, `'solar'` or `'battery'`. Decides which keys `read()` may return. |
 | `describe()` | A class method that returns the settings the dashboard asks for (see below). |
 | `__init__(self, settings)` | Call `super().__init__(settings)`, then check the settings and raise `DriverError` with a readable message when they are wrong. **Do not open a network connection here**; connect in `read()`. |
-| `validate(cls, settings)` | Optional class method that checks settings when they are saved (no network). The default builds the driver, so the checks in `__init__` are used. |
+| `validate(cls, settings)` | Optional class method that checks the settings (no network); raise `DriverError` when they are wrong. The bridge calls it, under the guard, before it builds a device with your driver and before a **Test dit apparaat** job; a failure leaves that device broken with your message. The container cannot run your code, so it does not call it when the form is saved. The default builds the driver, so the checks in `__init__` are used. |
 | `read(self)` | Read the device once and return a dict (see below). Raise `DriverError` when the device cannot be read. |
-| `set_power(self, watt)` | Batteries only: command a power. `+` = charge, `-` = discharge, `0` = hold. Raise `DriverError` when it fails. |
+| `set_power(self, watt)` | Batteries only: command a power. `+` = charge, `-` = discharge, `0` = hold. `watt` arrives as an `int` within +-100000. Raise `DriverError` when it fails. |
 | `discover(cls)` | Optional class method that finds devices of this kind on the network. Returns a list of `{'naam', 'host', 'info'}` (at most 20), or `None` when the driver cannot search. It must never write to a device. |
 | `HOLDS_LAST_POWER` | Batteries only, see below. |
 | `TESTED` | Ignored for a custom driver, see below. |
@@ -83,7 +86,10 @@ Send only what the device really tells you. A value you guess is worse than `Non
 |---|---|---|
 | `text` | a text box | The value arrives in `settings` as text. |
 | `number` | a number box | The value arrives as an `int` or `float`. |
-| `password` | a masked box | Shown as `***` in the dashboard after saving. |
+| `password` | a masked box | Shown as `***` in the dashboard after saving; always stored and passed as text. |
+
+A field with `required=False` that the user leaves empty is **absent** from `settings`: read it with
+`self.settings.get('key', default)`, never `self.settings['key']`.
 
 Limits: at most 40 fields, the key matches `[A-Za-z_][A-Za-z0-9_]{0,39}` and is unique, the label is 1 to 200
 characters, a text default at most 200 characters. A field that does not fit makes the whole driver refuse to load,
@@ -91,7 +97,9 @@ with the reason in the dashboard panel *Eigen drivers*.
 
 Put a token or password in a `password` field. A field whose key looks like a secret (it contains `pass`, `token`,
 `key`, `secret`, `auth`, `pwd`, `psk`, `cred`, `pin`, `login` or `bearer`) is masked in the dashboard as well, but
-use the kind anyway.
+use the kind anyway. That also holds for a `number` field (a numeric `pin`, but also `ping_interval_s`): the form then
+shows `***` in a masked box, and saving without retyping keeps the stored number. Avoid such names for settings that
+are not secret.
 
 ### `HOLDS_LAST_POWER`
 
@@ -140,16 +148,19 @@ python -m bridge.check FILE [key=value ...]
 
 It loads the file with the same rules and guard as the bridge, prints the name, role and settings fields, builds the
 driver with the `key=value` settings (a `number` field is converted to a number) and calls `read()` once. The exit
-code is 0 when that worked. **It never calls `set_power`**, so it cannot move a battery. Setting values are not
-printed.
+code is 0 when that worked. It calls `validate` before it builds the driver, as the bridge does. **It never calls
+`set_power`**, so it cannot move a battery. Setting values are never printed: every value you gave on the command line
+is replaced by `***` in your driver's error texts too.
 
 ### From the dashboard
 
 In the Start tab, **Test dit apparaat** next to a device makes the bridge build the driver with the values in the
 form (also unsaved ones) and call `read()` once. It shows the numbers it read, or the error. **Zoek apparaten** (only
-for a driver that can search) calls `discover()`. Both only read; they never call `set_power`. A request that the
-bridge does not pick up within 60 seconds expires, which means the bridge is not running or cannot reach the
-container.
+for a driver that can search) calls `discover()`. Both only read; they never call `set_power`. A test runs your
+`validate`, the constructor and `read()`. A request that the bridge does not pick up within 60 seconds expires, which
+means the bridge is not running or cannot reach the container. A request it picked up has 45 seconds from then; if
+that runs out, the page says the bridge got the job but the device did not answer in time. A test of a driver whose
+previous test is still stuck in `read()` answers `driver still busy` at once (no new thread per click).
 
 About saved passwords: when a test would need a password that is stored (the form shows `***`), the test only uses
 the stored one when every other setting of that device is unchanged. If you changed the address or any other value,
@@ -198,6 +209,8 @@ so that the rules look at wrong numbers. Therefore:
 
 - A driver has no memory between calls except in its own instance. The bridge builds a new instance when the
   settings or the driver file change.
+- A device whose constructor (or `validate`) failed or hung stays broken until its configuration or the driver file
+  changes; the bridge does not retry it by itself.
 - The dashboard form comes from `describe()`; there are no field types other than text, number and password and no
   drop-down.
 - Custom drivers are untested by definition. The built-in drivers are not yet verified on hardware either, see the
