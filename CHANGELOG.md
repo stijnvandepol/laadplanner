@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### Added
 - The bridge (`app/bridge/`, `python -m bridge`): a second link next to the Homey script, for a setup without Homey. It
   reads the meter, solar inverters and batteries over the network, asks `/api/v1/stap` and `/api/v1/status`, checks the
