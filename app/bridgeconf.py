@@ -350,21 +350,23 @@ SECRET_RETYPE = 'Vul het wachtwoord opnieuw in: een instelling van dit apparaat 
 
 
 def _same_value(a: Any, b: Any) -> bool:
-    """Equal as the form sends it: strings without surrounding spaces, numbers (or numeric strings) by value."""
-    def norm(v):
-        if isinstance(v, bool) or v is None:
-            return v
-        if isinstance(v, (int, float)):
-            return float(v)
-        if isinstance(v, str):
-            v = v.strip()
-            try:
-                f = float(v)
-            except ValueError:
-                return v
-            return f if math.isfinite(f) else v
-        return json.dumps(v, sort_keys=True)
-    return norm(a) == norm(b)
+    """Exactly equal as the form sends it: strings compared without surrounding spaces; a number equals a string only
+    when the string is its canonical form (5 and '5', 2.5 and '2.5'; not '5.0' or '1e1'). No float coercion."""
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def canonical(n, text):
+        return text.strip() == (str(n) if isinstance(n, int) else repr(n))
+
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip() == b.strip()
+    if number(a) and isinstance(b, str):
+        return canonical(a, b)
+    if isinstance(a, str) and number(b):
+        return canonical(b, a)
+    if number(a) and number(b):
+        return a == b
+    return type(a) is type(b) and json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 def _changed_with_secret(stored: Any, slot: str, item: dict) -> bool:

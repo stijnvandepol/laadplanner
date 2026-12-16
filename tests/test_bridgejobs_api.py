@@ -696,6 +696,19 @@ class Jobs(unittest.TestCase):
         # without a '***' nothing stored is used, so nothing is checked
         self.assertFalse(bridgeconf._changed_with_secret(cfg, 'accus', {**saved, 'settings': {'server': 'b'}}))
 
+    def test_settings_compare_exactly(self):
+        same = bridgeconf._same_value
+        self.assertFalse(same('1e1', '10'))
+        self.assertFalse(same('1.0', '1'))
+        self.assertTrue(same(' x ', 'x'))
+        self.assertTrue(same(5, '5'))
+        self.assertTrue(same('5', 5))
+        self.assertFalse(same(5, '5.0'))
+        self.assertTrue(same(2.5, '2.5'))
+        self.assertFalse(same(10, '1e1'))
+        self.assertFalse(same(True, 1))
+        self.assertFalse(same(None, ''))
+
     def test_unsaved_device_can_be_tested(self):
         self.custom_config()
         body = {
