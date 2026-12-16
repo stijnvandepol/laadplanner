@@ -573,5 +573,6 @@
     return uitAdres();
   }
   eersteTab().then(toon);
-  setInterval(() => { if (!document.hidden && actief !== 'instellingen') toon(actief); }, 60000);
+  // not the forms: a refresh would throw away what is typed (Start holds the unsaved bridge form and a running test)
+  setInterval(() => { if (!document.hidden && actief !== 'instellingen' && actief !== 'start') toon(actief); }, 60000);
 })();

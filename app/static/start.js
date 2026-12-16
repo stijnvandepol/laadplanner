@@ -83,14 +83,17 @@
   // One driver select with the fields of the chosen driver below it. lees() gives {driver, settings} or null.
   const SLOT_ROL = { meter: 'meter', zon: 'solar', accus: 'battery' };
   let bridgeMelding = '';
-  function driverRij(slot, drivers, huidig, naam, id) {
+  // naam is the label shown; slotNaam the name in the config (zon-1, a battery name; null for the meter), sent with a test
+  function driverRij(slot, drivers, huidig, naam, id, slotNaam) {
+    const BT = window.BridgeTools;
     const rol = SLOT_ROL[slot];
     // a driver fits the slot by its role; a generic built-in driver (it has a 'role' field) fits every slot; a custom one only its own role
     const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || (!d.eigen && d.velden.some(f => f.key === 'role')));
     const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
       el('option', { value: '', textContent: t('start.bridge_geen') }),
-      ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: n + (d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')') })));
+      ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: BT.optieTekst(n, d) })));
     const velden = el('div', { className: 'formulier bridge-velden' });
+    const gereedschap = el('div');
     let invoer = {};
     const teken = () => {
       invoer = {};
@@ -106,8 +109,9 @@
         return el('label', { for: veld.id }, f.label + (f.required ? ' *' : ''), veld);
       }));
       if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
+      gereedschap.replaceChildren(...(d ? [BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
+        hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) })] : []));
     };
-    select.addEventListener('change', teken); teken();
     const lees = () => {
       if (!select.value) return null;
       const settings = {};
@@ -118,8 +122,9 @@
       }
       return { driver: select.value, settings };
     };
+    select.addEventListener('change', teken); teken();
     const kop = el('label', { for: select.id, className: 'bridge-kop', textContent: naam });
-    return { el: el('div', { className: 'bridge-rij' }, kop, select, velden), lees };
+    return { el: el('div', { className: 'bridge-rij' }, kop, select, velden, gereedschap), lees };
   }
 
   async function bridgeStap(mag) {
@@ -131,7 +136,7 @@
     const meter = driverRij('meter', d.drivers, cfg.meter, t('start.bridge_meter'), 'br-meter');
     const accus = d.accus.map((naam, i) => {
       const huidig = (cfg.accus || []).find(a => a.naam === naam);
-      return { naam, rij: driverRij('accus', d.drivers, huidig, naam, 'br-accu-' + i) };
+      return { naam, rij: driverRij('accus', d.drivers, huidig, naam, 'br-accu-' + i, naam) };
     });
     const zonLijst = el('div', { className: 'bridge-zon' });
     const zonRijen = [];
@@ -145,7 +150,7 @@
     const voegZonToe = huidig => {
       const naam = huidig ? huidig.naam : vrijeNaam();
       zonTeller += 1;
-      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr: naam.replace(/^zon-/, '') }), 'br-zon-' + zonTeller);
+      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr: naam.replace(/^zon-/, '') }), 'br-zon-' + zonTeller, naam);
       const weg = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_zon_weg') });
       const wrap = el('div', {}, rij.el, weg);
       const item = { rij, wrap, naam };
@@ -210,7 +215,8 @@
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_zon') }), zonLijst, el('p', { className: 'knoppen' }, plus),
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_accus') }),
       ...(accus.length ? accus.map(a => a.rij.el) : [tekst('start.bridge_accu_geen')]),
-      el('p', { className: 'knoppen' }, opslaan), fout, melding, regels);
+      el('p', { className: 'knoppen' }, opslaan), fout, melding, regels,
+      window.BridgeTools.paneel(d) || el('span'));
   }
 
   async function profielStap(klaar, mag) {
