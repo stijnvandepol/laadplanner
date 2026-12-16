@@ -474,10 +474,11 @@ def api_bridge_dashboard():
     with db() as con:
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-    drivers = {n: {'rol': c.ROLE, 'verified': bool(c.TESTED), 'velden': c.describe()}
-               for n, c in bridgeconf.REGISTRY.items()}
-    return {'config': bridgeconf.settings_for_dashboard(config), 'min': minimum, 'max_w': limit,
-            'accus': list(minimum), 'drivers': drivers}
+        reported = kv_lees(con, 'bridge_drivers')[0] or {}
+    drivers = bridgeconf.catalogue(reported.get('drivers'))
+    return {'config': bridgeconf.settings_for_dashboard(config, reported.get('drivers')), 'min': minimum,
+            'max_w': limit, 'accus': list(minimum), 'drivers': drivers, 'fouten': reported.get('fouten') or [],
+            'bridge_gezien': reported.get('t')}
 
 
 def api_bridge_zet(p):
@@ -485,9 +486,19 @@ def api_bridge_zet(p):
     with db() as con:
         names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
         stored = kv_lees(con, 'bridge_config')[0]
+        reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
         try:
-            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names)
+            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names, reported)
         except bridgeconf.Invalid as e:
             raise control.BadRequest(str(e)) from e
         kv_zet(con, 'bridge_config', config)
-    return {'config': bridgeconf.settings_for_dashboard(config)}
+    return {'config': bridgeconf.settings_for_dashboard(config, reported)}
+
+
+def api_bridge_drivers(p):
+    """From the bridge (bearer token): the catalogue of its custom drivers, stored as checked data only. The
+    container never loads or runs a custom driver. Raises bridgeconf.Invalid for a body that cannot be used."""
+    checked = bridgeconf.check_report(p)
+    with db() as con:
+        kv_zet(con, 'bridge_drivers', {'t': datetime.now(timezone.utc).isoformat(timespec='seconds'), **checked})
+    return {'ok': True}

@@ -34,6 +34,7 @@ log = logging.getLogger('bridge')
 
 DEFAULT_STATE = '/data/bridge-state.json'
 DEFAULT_DRIVERS = '/data/drivers'
+REPORT_EVERY_S = 3600  # report the catalogue at least this often, so a container that lost it heals
 TICK_MARGIN_S = 0.5  # wake this long after the full minute, so the clock has surely passed it
 
 
@@ -75,6 +76,9 @@ class Bridge:
         self._built_reg: dict = {}  # driver name -> class the devices were built with
         self.last_step_quarter: str | None = None
         self._config_error: str | None = None
+        self._reported_key: str | None = None  # the catalogue the container last accepted
+        self._reported_at: datetime | None = None
+        self._report_error: str | None = None
 
     def refresh_config(self) -> None:
         try:
@@ -110,6 +114,34 @@ class Bridge:
         for error in new_errors:
             log.warning('custom driver %s not loaded: %s', error['bestand'], error['fout'])
         return True
+
+    def report_drivers(self, now: datetime) -> None:
+        """Tell the container which custom drivers (and load errors) exist: when that changed and at least hourly.
+        Only data goes over: names, roles, setting fields. A failure is logged once and retried next minute."""
+        if not self.drivers_dir:
+            return
+        body = {
+            'drivers': {
+                name: {'rol': entry['rol'], 'velden': entry['velden']}
+                for name, entry in drivers.catalogue().items()
+                if entry['eigen']
+            },
+            'fouten': self.load_errors,
+            'versie': self.version,
+        }
+        key = json.dumps([body['drivers'], body['fouten']], sort_keys=True)
+        due = self._reported_at is None or (now - self._reported_at).total_seconds() >= REPORT_EVERY_S
+        if key == self._reported_key and not due:
+            return
+        try:
+            self.container.post('/api/v1/bridge/drivers', body)
+        except Exception as e:  # noqa: BLE001 - never stops the cycle; the next minute tries again
+            if str(e) != self._report_error:
+                log.warning('custom drivers not reported to the container: %s', e)
+            self._report_error = str(e)
+            return
+        self._report_error = None
+        self._reported_key, self._reported_at = key, now
 
     def _changed_drivers(self, reg: dict) -> set:
         return {n for n in set(self._built_reg) | set(reg) if self._built_reg.get(n) is not reg.get(n)}
@@ -195,6 +227,10 @@ class Bridge:
                 self._ensure_drivers(now)  # from the stored configuration first, to know what was commanded
             self.refresh_config()
             self._ensure_drivers(now)
+            try:
+                self.report_drivers(now)
+            except Exception as e:  # noqa: BLE001
+                log.error('custom drivers not reported: %s', type(e).__name__)
             quarter = runner.quarter_of(now)
             mode = 'step' if quarter != self.last_step_quarter else 'status'
             if mode == 'step':

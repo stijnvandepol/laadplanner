@@ -87,7 +87,9 @@ class Rescan(Fixture):
     def tick_paths(self, bridge, minutes):
         before = len(self.fake.posts)
         bridge.tick(NOW + timedelta(minutes=minutes))
-        return [p for p, _ in self.fake.posts[before:]]
+        return [
+            p for p, _ in self.fake.posts[before:] if p != '/api/v1/bridge/drivers'
+        ]  # the catalogue report is tested elsewhere
 
     def test_removed_driver_breaks_only_its_device_and_a_broken_file_is_logged_once(self):
         bridge = self.bridge()

@@ -10,7 +10,7 @@ import math
 import re
 from typing import Any
 
-from bridge.drivers import MAX_WATT, REGISTRY, DriverError
+from bridge.drivers import MAX_WATT, REGISTRY, ROLES, DriverError
 
 MASK = '***'
 MAX_ITEMS = 8
@@ -19,21 +19,138 @@ MAX_VALUE = 1000
 NAME = re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
 SLOT_ROLE = {'meter': 'meter', 'zon': 'solar', 'accus': 'battery'}
 
+# Limits on the catalogue of custom drivers the bridge reports. It is untrusted input: the container only stores and
+# checks it (it never imports or runs a custom driver) and uses it to validate and mask the configuration.
+DRIVER_NAME = re.compile(r'[a-z][a-z0-9_]{0,39}')
+FIELD_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,39}')
+MAX_CUSTOM = 20
+MAX_FIELDS = 40
+MAX_LABEL = 200
+MAX_DEFAULT = 200
+MAX_ERRORS = 50
+MAX_ERROR_FILE = 200
+MAX_ERROR_TEXT = 300
+MAX_VERSION = 40
+# what the built-in drivers use, plus the three kinds a custom driver may use
+KINDS = frozenset({f['kind'] for cls in REGISTRY.values() for f in cls.describe()} | {'text', 'number', 'password'})
+
 
 class Invalid(ValueError):
     """Input that cannot be used; the message is shown to the user (Dutch)."""
 
 
-def _fields(driver: str) -> dict[str, dict]:
-    return {f['key']: f for f in REGISTRY[driver].describe()}
+def catalogue(source: Any = None) -> dict[str, dict]:
+    """Built-in drivers plus the custom ones the bridge reported: {name: {rol, verified, eigen, velden}}.
+    ``source`` is the stored custom part (``{name: entry}``), or a database connection to read it from. A built-in
+    wins a name; a custom entry is never verified."""
+    custom = source
+    if source is not None and hasattr(source, 'execute'):
+        from storage import kv_lees  # the container's own database; imported late, the checks below need none
+
+        custom = (kv_lees(source, 'bridge_drivers')[0] or {}).get('drivers')
+    out: dict[str, dict] = {}
+    if isinstance(custom, dict):
+        for name, entry in custom.items():
+            if isinstance(name, str) and isinstance(entry, dict) and isinstance(entry.get('velden'), list):
+                out[name] = {
+                    'rol': entry.get('rol'),
+                    'velden': entry['velden'],
+                    'verified': False,
+                    'eigen': True,
+                }
+    for name, cls in REGISTRY.items():
+        out[name] = {'rol': cls.ROLE, 'velden': cls.describe(), 'verified': bool(cls.TESTED), 'eigen': False}
+    return dict(sorted(out.items()))
 
 
-def _settings(driver: str, raw: Any, where: str) -> dict[str, str | int | float]:
+def _text(value: Any, limit: int, what: str, *, empty: bool = False) -> str:
+    if not isinstance(value, str) or len(value) > limit or (not value and not empty):
+        raise Invalid(f'{what} klopt niet')
+    return value
+
+
+def check_report(body: Any) -> dict:
+    """The catalogue reported by the bridge, checked and normalised: {'drivers': {name: {rol, velden, verified,
+    eigen}}, 'fouten': [{bestand, fout}]}. Raises Invalid; nothing of it is trusted (sizes, names, kinds)."""
+    if not isinstance(body, dict) or not isinstance(body.get('drivers'), dict):
+        raise Invalid('Rapport van de bridge klopt niet: drivers ontbreekt')
+    versie = body.get('versie', '')
+    if not isinstance(versie, str) or len(versie) > MAX_VERSION:
+        raise Invalid('Rapport van de bridge klopt niet: versie')
+    if len(body['drivers']) > MAX_CUSTOM:
+        raise Invalid(f'Rapport van de bridge: maximaal {MAX_CUSTOM} eigen drivers')
+    drivers: dict[str, dict] = {}
+    for name, entry in body['drivers'].items():
+        where = f'Rapport van de bridge, driver {str(name)[:40]!r}'
+        if not isinstance(name, str) or not DRIVER_NAME.fullmatch(name):
+            raise Invalid(f'{where}: ongeldige naam')
+        if name in REGISTRY:
+            raise Invalid(f'{where}: de naam is van een ingebouwde driver')
+        if not isinstance(entry, dict) or entry.get('rol') not in ROLES:
+            raise Invalid(f'{where}: ongeldige rol')
+        raw = entry.get('velden')
+        if not isinstance(raw, list) or len(raw) > MAX_FIELDS:
+            raise Invalid(f'{where}: velden klopt niet (maximaal {MAX_FIELDS})')
+        fields, seen = [], set()
+        for f in raw:
+            if not isinstance(f, dict):
+                raise Invalid(f'{where}: een veld klopt niet')
+            key = f.get('key')
+            if not isinstance(key, str) or not FIELD_KEY.fullmatch(key) or key in seen:
+                raise Invalid(f'{where}: ongeldige of dubbele sleutel')
+            seen.add(key)
+            kind = f.get('kind', 'text')
+            if not isinstance(kind, str) or kind not in KINDS:
+                raise Invalid(f'{where}: veld {key} heeft een onbekend type')
+            default = f.get('default')
+            if isinstance(default, str):
+                if len(default) > MAX_DEFAULT:
+                    raise Invalid(f'{where}: standaardwaarde van {key} is te lang')
+            elif default is not None and (
+                isinstance(default, bool) or not isinstance(default, (int, float)) or not math.isfinite(default)
+            ):
+                raise Invalid(f'{where}: standaardwaarde van {key} klopt niet')
+            required = f.get('required', True)
+            if not isinstance(required, bool):
+                raise Invalid(f'{where}: required van {key} klopt niet')
+            fields.append(
+                {
+                    'key': key,
+                    'label': _text(f.get('label'), MAX_LABEL, f'{where}: label van {key}'),
+                    'kind': kind,
+                    'default': default,
+                    'required': required,
+                }
+            )
+        drivers[name] = {'rol': entry['rol'], 'velden': fields, 'verified': False, 'eigen': True}
+    errors_in = body.get('fouten', [])
+    if not isinstance(errors_in, list):
+        raise Invalid('Rapport van de bridge klopt niet: fouten')
+    errors = []
+    for e in errors_in[:MAX_ERRORS]:  # a folder with many broken files must still report; the rest is cut off
+        if not isinstance(e, dict):
+            raise Invalid('Rapport van de bridge klopt niet: fouten')
+        errors.append(
+            {
+                'bestand': _text(e.get('bestand'), MAX_ERROR_FILE, 'Rapport van de bridge: bestand'),
+                'fout': _text(e.get('fout'), MAX_ERROR_TEXT * 4, 'Rapport van de bridge: fout', empty=True)[
+                    :MAX_ERROR_TEXT
+                ],
+            }
+        )
+    return {'drivers': drivers, 'fouten': errors}
+
+
+def _fields(driver: str, cat: dict[str, dict]) -> dict[str, dict]:
+    return {f['key']: f for f in cat[driver]['velden']}
+
+
+def _settings(driver: str, raw: Any, where: str, cat: dict[str, dict]) -> dict[str, str | int | float]:
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
         raise Invalid(f'{where}: instellingen hebben een onbekend formaat')
-    fields = _fields(driver)
+    fields = _fields(driver, cat)
     out: dict[str, str | int | float] = {}
     for key, value in raw.items():
         if not isinstance(key, str) or len(key) > MAX_KEY or key not in fields:
@@ -48,6 +165,13 @@ def _settings(driver: str, raw: Any, where: str) -> dict[str, str | int | float]
                 raise Invalid(f'{where}: {key} is te lang (maximaal {MAX_VALUE} tekens)')
             if value == '':
                 continue
+        if fields[key].get('kind') == 'number' and cat[driver]['eigen']:
+            try:
+                ok = not isinstance(value, str) or math.isfinite(float(value))
+            except ValueError:
+                ok = False
+            if not ok:
+                raise Invalid(f'{where}: {fields[key]["label"]} moet een getal zijn')
         out[key] = value
     for key, f in fields.items():
         if f['required'] and key not in out:
@@ -55,20 +179,23 @@ def _settings(driver: str, raw: Any, where: str) -> dict[str, str | int | float]
     return out
 
 
-def _driver(item: Any, slot: str, where: str) -> tuple[str, dict]:
+def _driver(item: Any, slot: str, where: str, cat: dict[str, dict]) -> tuple[str, dict]:
     if not isinstance(item, dict):
         raise Invalid(f'{where}: onbekend formaat')
     name = item.get('driver')
-    if not isinstance(name, str) or name not in REGISTRY:
-        raise Invalid(f'{where}: kies een driver uit {", ".join(sorted(REGISTRY))}')
-    values = _settings(name, item.get('settings'), where)
-    role = values.get('role') or REGISTRY[name].ROLE
+    if not isinstance(name, str) or name not in cat:
+        shown = repr(name[:40]) if isinstance(name, str) and name else 'zonder naam'
+        raise Invalid(f'{where}: driver {shown} is niet beschikbaar; kies een driver uit {", ".join(sorted(cat))}')
+    values = _settings(name, item.get('settings'), where, cat)
+    entry = cat[name]
+    role = (values.get('role') if not entry['eigen'] else None) or entry['rol']
     if role != SLOT_ROLE[slot]:
         raise Invalid(f'{where}: driver {name} is geen {SLOT_ROLE[slot]}-driver (rol {role})')
-    try:
-        REGISTRY[name].validate(values)
-    except DriverError as e:
-        raise Invalid(f'{where}: {e}') from e
+    if not entry['eigen']:  # a custom driver cannot run here: the bridge validates it when it builds or tests it
+        try:
+            REGISTRY[name].validate(values)
+        except DriverError as e:
+            raise Invalid(f'{where}: {e}') from e
     return name, values
 
 
@@ -79,12 +206,13 @@ def _name(item: dict, default: str, where: str) -> str:
     return name
 
 
-def clean(payload: dict, battery_names: list[str]) -> dict[str, Any]:
+def clean(payload: dict, battery_names: list[str], custom: Any = None) -> dict[str, Any]:
     """{'meter': {...}|None, 'zon': [...], 'accus': [...]} from the dashboard form, checked against the drivers
-    and the batteries of the profile. Raises Invalid."""
+    (built-in plus the reported ``custom`` ones) and the batteries of the profile. Raises Invalid."""
+    cat = catalogue(custom)
     meter = payload.get('meter')
     if meter is not None:
-        driver, values = _driver(meter, 'meter', 'Meter')
+        driver, values = _driver(meter, 'meter', 'Meter', cat)
         meter = {'driver': driver, 'settings': values}
     solar_in = payload.get('zon') or []
     batteries_in = payload.get('accus') or []
@@ -97,7 +225,7 @@ def clean(payload: dict, battery_names: list[str]) -> dict[str, Any]:
     solar = []
     for i, z in enumerate(solar_in, 1):
         where = f'Zon {i}'
-        driver, values = _driver(z, 'zon', where)
+        driver, values = _driver(z, 'zon', where, cat)
         solar.append({'naam': _name(z, f'zon-{i}', where), 'driver': driver, 'settings': values})
     batteries = []
     for i, b in enumerate(batteries_in):
@@ -107,7 +235,7 @@ def clean(payload: dict, battery_names: list[str]) -> dict[str, Any]:
         if name not in battery_names:
             raise Invalid(f'Accu {str(name)[:30]}: staat niet in het profiel ({", ".join(battery_names)})')
         where = f'Accu {name}'
-        driver, values = _driver(b, 'accus', where)
+        driver, values = _driver(b, 'accus', where, cat)
         max_w = b.get('max_w')
         if max_w in ('', None):
             max_w = None
@@ -122,19 +250,21 @@ def clean(payload: dict, battery_names: list[str]) -> dict[str, Any]:
     return {'meter': meter, 'zon': solar, 'accus': batteries}
 
 
-def _secret_keys(driver: str) -> set[str]:
-    return {k for k, f in _fields(driver).items() if f['kind'] == 'password'}
+def _secret_keys(driver: str, cat: dict[str, dict]) -> set[str]:
+    return {k for k, f in _fields(driver, cat).items() if f['kind'] == 'password'}
 
 
-def settings_for_dashboard(config: dict | None) -> dict | None:
-    """A copy of the config with every password-kind setting replaced by '***'."""
+def settings_for_dashboard(config: dict | None, custom: Any = None) -> dict | None:
+    """A copy of the config with every password-kind setting replaced by '***'. A driver that is neither built in
+    nor currently reported is unknown: everything of it is masked."""
     if not config:
         return config
+    cat = catalogue(custom)
 
     def mask(item):
-        if item['driver'] not in REGISTRY:   # unknown driver: we cannot tell what is secret, so hide everything
+        if item['driver'] not in cat:   # unknown driver: we cannot tell what is secret, so hide everything
             return {**item, 'settings': {k: MASK for k in item['settings']}}
-        secret = _secret_keys(item['driver'])
+        secret = _secret_keys(item['driver'], cat)
         return {**item, 'settings': {k: (MASK if k in secret else v) for k, v in item['settings'].items()}}
 
     return {

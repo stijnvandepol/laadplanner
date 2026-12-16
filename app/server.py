@@ -10,11 +10,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import bridgeconf
 import conf
 import discovery
 from api import (
     api_bridge,
     api_bridge_dashboard,
+    api_bridge_drivers,
     api_bridge_zet,
     api_cijfers,
     api_dag,
@@ -213,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
         pad = urlparse(self.path).path
         if pad in DASHBOARD_ACTIES:
             return self.dashboard_actie(DASHBOARD_ACTIES[pad])
-        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek'):
+        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek', '/api/v1/bridge/drivers'):
             return self.stuur(404, {'fout': 'niet gevonden'})
         if not self.token_ok():
             return self.stuur(401, {'fout': 'token klopt niet'})
@@ -224,6 +226,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self.stuur(200, api_ontdek(p))
             except discovery.Invalid as e:
+                return self.fout(400, str(e))
+        if pad == '/api/v1/bridge/drivers':     # the bridge reports its custom drivers (data only, never code)
+            try:
+                return self.stuur(200, api_bridge_drivers(p))
+            except bridgeconf.Invalid as e:
                 return self.fout(400, str(e))
         if pad == '/api/v1/stap':
             return self.koppeling(api_stap, p)
