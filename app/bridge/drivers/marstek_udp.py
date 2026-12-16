@@ -76,12 +76,13 @@ class MarstekUdp(Driver):
     @classmethod
     def discover(cls) -> list[dict]:
         """Marstek batteries on the local network: one UDP broadcast of ``Marstek.GetDevice`` to port 30000, replies
-        collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: ``result.ip`` (the source address
-        when that is not a valid IP), ``device``, ``ver`` and ``wifi_name``. Not verified on hardware (TESTED stays
-        False). A socket, bind or send error gives an empty list; garbage and replies for another id are ignored."""
+        collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: the source address of the
+        datagram as host (a different ``result.ip`` is shown in info), ``device``, ``ver`` and ``wifi_name``. Not
+        verified on hardware (TESTED stays False). A socket, bind or send error gives an empty list; garbage, absurdly
+        nested JSON and replies for another id are ignored."""
         request_id = random.randrange(1, 2**31)
         payload = json.dumps({'id': request_id, 'method': 'Marstek.GetDevice', 'params': {'ble_mac': '0'}}).encode()
-        found: dict[str, dict] = {}
+        found: dict[tuple, dict] = {}
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -99,7 +100,7 @@ class MarstekUdp(Driver):
                         break
                     entry = _device(raw, addr, request_id)
                     if entry is not None:
-                        found.setdefault(entry['host'], entry)
+                        found.setdefault(entry.pop('key'), entry)
         except OSError:
             pass  # no network, no broadcast allowed: nothing found
         return clean_found(list(found.values()))
@@ -173,23 +174,28 @@ def _device(raw: bytes, addr, request_id: int) -> dict | None:
     """One ``Marstek.GetDevice`` reply as ``{naam, host, info}``, or None for garbage or another request."""
     try:
         reply = json.loads(raw.decode('utf-8'))
-    except ValueError:
+    except (ValueError, RecursionError):  # garbage or absurdly nested JSON: skip this reply only
         return None
     if not isinstance(reply, dict) or reply.get('id') != request_id or not isinstance(reply.get('result'), dict):
         return None
     result = reply['result']
-    host = result.get('ip')
-    try:
-        host = str(ipaddress.ip_address(host)) if isinstance(host, str) else None
-    except ValueError:
-        host = None
-    host = host or str(addr[0])
+    host = str(addr[0])  # where the datagram came from; a reported ip that differs goes into info
     if not _valid_host(host):
         return None
-    parts = []
+    reported = result.get('ip')
+    try:
+        reported = str(ipaddress.ip_address(reported)) if isinstance(reported, str) else None
+    except ValueError:
+        reported = None
+    parts = [f'reports ip {reported}'] if reported and reported != host else []
     if isinstance(result.get('ver'), (str, int)) and not isinstance(result.get('ver'), bool):
         parts.append(f'firmware {result["ver"]}')
     if isinstance(result.get('wifi_name'), str) and result['wifi_name']:
         parts.append(f'wifi {result["wifi_name"]}')
     device = result.get('device')
-    return {'naam': device if isinstance(device, str) else 'Marstek', 'host': host, 'info': ', '.join(parts)}
+    return {
+        'naam': device if isinstance(device, str) else 'Marstek',
+        'host': host,
+        'info': ', '.join(parts),
+        'key': (host, reported),
+    }

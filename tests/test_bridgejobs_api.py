@@ -515,6 +515,31 @@ class Jobs(unittest.TestCase):
         self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 61)['staat'], 'verlopen')  # only the dashboard polls
         self.assertNotIn('typed-host', json.dumps(self.stored_job()))
 
+    def test_expired_settings_are_purged_on_config_reads_and_at_start(self):
+        for purge in (api.api_bridge, api.api_bridge_dashboard, api.bridge_job_opruimen):
+            with self.subTest(purge.__name__):
+                self.create(
+                    {'soort': 'test', 'slot': 'meter', 'driver': 'homewizard_p1', 'settings': {'host': 'typed-host'}},
+                    nu=T0,
+                )
+                with unittest.mock.patch.object(api.time, 'time', return_value=T0 + 61):
+                    purge()
+                self.assertNotIn('typed-host', json.dumps(self.stored_job()))
+        self.create(nu=T0)
+        with unittest.mock.patch.object(api.time, 'time', return_value=T0 + 61):
+            api.api_bridge_zet({'meter': None, 'zon': [], 'accus': []})  # a save purges too
+        self.assertNotIn('settings', self.stored_job())
+
+    def test_malformed_stored_items_do_not_break_restoring(self):
+        stored_cfg = {'meter': 'x', 'accus': ['x', None, {'naam': 'accu-1', 'driver': 'my_bat', 'settings': 'x'}]}
+        payload = {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': {'secret': '***'}}]}
+        with self.assertRaises(bridgeconf.Invalid):
+            bridgeconf.restore_masked(payload, stored_cfg)
+        with self.assertRaises(bridgeconf.Invalid):
+            bridgeconf.restore_masked({'meter': {'driver': 'x', 'settings': {'a': '***'}}}, stored_cfg)
+        ok = {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': {'host': 'h'}}]}
+        self.assertEqual(bridgeconf.restore_masked(ok, {'accus': 'x'}), ok)
+
     def test_secret_cut_off_by_the_bridge_is_hidden(self):
         self.custom_config()
         body = {

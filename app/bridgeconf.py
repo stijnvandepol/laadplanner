@@ -331,16 +331,20 @@ def restore_masked(payload: dict, stored: dict | None) -> dict:
     """The form payload with '***' put back to the stored value of the same slot and key, so the dashboard can
     save without having to know the passwords. A '***' without a stored value for that slot, key and driver is
     refused: it must never be saved as a real password."""
-    stored = stored or {}
+    stored = stored if isinstance(stored, dict) else {}
 
     def old(slot: str, item: dict) -> dict:
         if slot == 'meter':
-            candidates = [stored.get('meter') or {}]
+            candidates = [stored.get('meter')]
         else:
-            candidates = [s for s in stored.get(slot, []) if s.get('naam') == item.get('naam')]
+            items = stored.get(slot)
+            candidates = [s for s in items if isinstance(s, dict)] if isinstance(items, list) else []
+            candidates = [s for s in candidates if s.get('naam') == item.get('naam')]
+        candidates = [c for c in candidates if isinstance(c, dict)]  # a malformed stored item is skipped
         for c in candidates:
             if c.get('driver') == item.get('driver'):   # a changed driver does not inherit the old secrets
-                return c.get('settings', {})
+                settings = c.get('settings')
+                return settings if isinstance(settings, dict) else {}
         return {}
 
     def fix(slot: str, item: Any):

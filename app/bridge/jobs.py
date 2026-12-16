@@ -9,6 +9,11 @@ constructor, ``validate`` and ``discover``) is then never busy because of a job 
 driver is already guarded (each call at most ``custom.CALL_TIMEOUT_S``); a built-in one gets the same time limit here
 for ``read()`` and ``discover()``. So a test job takes at most two guarded calls (constructor and read), a search one.
 
+Worst case for the bridge loop (see ``job_reserve_s``): job GET (``JOB_HTTP_TIMEOUT_S``) + the job (custom: constructor
+and read, 2 x ``custom.CALL_TIMEOUT_S``; built-in: ``JOB_TIMEOUT_S``) + result POST (``JOB_HTTP_TIMEOUT_S``), about
+26 s. The loop starts no poll when less than that is left before a quarter tick, so a step is never delayed by a job;
+a status tick in between can be delayed by at most that much.
+
 The result holds no setting values: the reading is cut to the numbers of the role's read keys and every text is
 scrubbed (URLs), bounded and has the values of settings that may be secret replaced by ``***`` (fail closed: only
 values of keys the driver describes as non-password and that do not look secret stay).
@@ -19,13 +24,21 @@ from __future__ import annotations
 import re
 import time
 
-from bridge.drivers import Driver, DriverError, clean_found, custom, scrub
+from bridge.drivers import TIMEOUT_S, Driver, DriverError, clean_found, custom, scrub
 
-JOB_TIMEOUT_S = 10.0  # time limit for read() and discover() of a built-in driver (custom ones have their guard)
+# time limit for read() and discover() of a built-in driver (custom ones have their guard): two network calls of
+# TIMEOUT_S plus margin, so a slow but alive device reports its own error instead of 'driver timed out'
+JOB_TIMEOUT_S = 2 * TIMEOUT_S + 2
+JOB_HTTP_TIMEOUT_S = 3.0  # timeout of the job GET and POST to the container (the minute cycle uses its own)
 MAX_ERROR = 300
 SLOT_ROLE = {'meter': 'meter', 'zon': 'solar', 'accus': 'battery'}
 SECRET_KEY = re.compile(r'pass|secret|token|key|auth|pwd|psk|cred|pin|login|bearer', re.I)
 MASK = '***'
+
+
+def job_reserve_s() -> float:
+    """The longest a poll with a job can take (read at call time, so patched timeouts count)."""
+    return 2 * JOB_HTTP_TIMEOUT_S + max(2 * custom.CALL_TIMEOUT_S, JOB_TIMEOUT_S)
 
 
 def _fail(text: str) -> dict:

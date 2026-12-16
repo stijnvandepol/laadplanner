@@ -36,6 +36,7 @@ from api import (
     api_status_lijst,
     api_week,
     api_weekcontrole,
+    bridge_job_opruimen,
     homey_script,
 )
 from ingest import (
@@ -285,6 +286,7 @@ if __name__ == '__main__':
     if not conf.WACHTWOORD:
         log.info('DASHBOARD_WACHTWOORD is leeg: het dashboard is zonder wachtwoord te lezen')
     init_db()
+    bridge_job_opruimen()   # a job that expired before the restart forgets its settings
     threading.Thread(target=week_lus, daemon=True, name='weekcontrole').start()
     bron = f'met Claude ({conf.CLAUDE_MODEL})' if conf.CLAUDE_API_KEY else 'eigen berekening (geen CLAUDE_API_KEY)'
     log.info('weekcontrole: %s', bron)

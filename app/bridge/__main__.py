@@ -150,7 +150,7 @@ class Bridge:
         """Ask the container for a job, run it here (in the loop thread) and post the result. False when the container
         could not be asked: the loop then waits for the next tick. Failures are logged at debug level only."""
         try:
-            answer = self.container.get(JOB_PATH)
+            answer = self.container.get(JOB_PATH, timeout=jobs.JOB_HTTP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 - an older or unreachable container: quiet, the next tick goes on
             log.debug('no job fetched: %s', e)
             return False
@@ -166,7 +166,7 @@ class Bridge:
         name = job.get('driver') if isinstance(job.get('driver'), str) else '?'
         log.info('job %s for driver %s: %s', job.get('soort'), name[:40], 'done' if result['ok'] else 'failed')
         try:
-            self.container.post(JOB_PATH, body)
+            self.container.post(JOB_PATH, body, timeout=jobs.JOB_HTTP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
             log.debug('job result not posted: %s', e)
         return True
@@ -297,7 +297,8 @@ def _poll(bridge) -> bool:
 def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datetime] = _now) -> None:
     """Tick at start and after every full minute until ``wait`` returns True (stop requested); in between, poll for a
     job every JOB_POLL_S seconds. The time of the next tick is fixed when a tick ends, so a long job delays that tick
-    by at most its own duration and never skips it."""
+    by at most its own duration and never skips it. Before a quarter tick (a step) no poll starts in the last
+    ``jobs.job_reserve_s()`` seconds, so a job never delays a step."""
     bridge.tick(clock())
     while True:
         now = clock()
@@ -313,7 +314,9 @@ def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datet
                 break
             if wait(min(JOB_POLL_S, left) if polling else left):
                 return
-            if clock() < due and polling:
+            remaining = (due - clock()).total_seconds()
+            quarter = due.minute % 15 == 0
+            if remaining > 0 and polling and not (quarter and remaining < jobs.job_reserve_s()):
                 polling = _poll(bridge)
         bridge.tick(clock())
 

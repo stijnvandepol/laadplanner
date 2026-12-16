@@ -24,14 +24,16 @@ from test_bridge_custom import BATTERY, GOOD, NOW, Fixture, write  # noqa: E402
 
 class FakeContainer:
     def __init__(self, routes):
-        self.routes, self.gets, self.posts = routes, [], []
+        self.routes, self.gets, self.posts, self.timeouts = routes, [], [], []
 
-    def get(self, path):
+    def get(self, path, timeout=None):
         self.gets.append(path)
+        self.timeouts.append(timeout)
         return self.routes[path]
 
-    def post(self, path, body):
+    def post(self, path, body, timeout=None):
         self.posts.append((path, body))
+        self.timeouts.append(timeout)
         return self.routes.get(path)
 
 

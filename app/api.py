@@ -465,7 +465,8 @@ def _bridge_limits(con, config):
 
 def api_bridge():
     """For the bridge (bearer token): the full configuration, passwords included."""
-    with db() as con:
+    with _lock, db() as con:
+        _purge_job(con)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
     return {'config': config, 'min': minimum, 'max_w': limit}
@@ -473,7 +474,8 @@ def api_bridge():
 
 def api_bridge_dashboard():
     """For the dashboard: as api_bridge but with passwords masked, no token, plus what the form needs."""
-    with db() as con:
+    with _lock, db() as con:
+        _purge_job(con)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
         reported = kv_lees(con, 'bridge_drivers')[0] or {}
@@ -485,7 +487,8 @@ def api_bridge_dashboard():
 
 def api_bridge_zet(p):
     """From the dashboard: store the bridge configuration (a '***' keeps the stored password)."""
-    with db() as con:
+    with _lock, db() as con:
+        _purge_job(con)
         names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
         stored = kv_lees(con, 'bridge_config')[0]
         reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
@@ -529,6 +532,20 @@ def _forget_if_expired(con, job, nu):
         kv_zet(con, 'bridge_job', {k: v for k, v in job.items() if k not in ('settings', 'verberg')})
 
 
+def _purge_job(con, nu=None):
+    """Drop the settings and possible secrets of an expired job; called wherever the bridge config or a job is read
+    or written, and at start-up, so they never linger in the database."""
+    job = _job(con)
+    if job is not None:
+        _forget_if_expired(con, job, time.time() if nu is None else nu)
+
+
+def bridge_job_opruimen(nu=None):
+    """At start-up: an expired job from before the restart forgets its settings."""
+    with _lock, db() as con:
+        _purge_job(con, nu)
+
+
 def _same_id(job, job_id):
     return job is not None and isinstance(job_id, str) and hmac.compare_digest(job['id'].encode(), job_id.encode())
 
@@ -538,6 +555,7 @@ def api_bridge_job_zet(p, nu=None):
     '***' is restored from the stored config. The answer is only the (unguessable) id."""
     nu = time.time() if nu is None else nu
     with _lock, db() as con:
+        _purge_job(con, nu)
         stored = kv_lees(con, 'bridge_config')[0]
         reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
         try:

@@ -188,6 +188,9 @@ class TestJob(unittest.TestCase):
                 self.assertFalse(out['ok'])
                 self.assertIsInstance(out['fout'], str)
 
+    def test_builtin_time_limit_leaves_room_for_two_network_calls(self):
+        self.assertEqual(jobs.JOB_TIMEOUT_S, 2 * drivers.TIMEOUT_S + 2)
+
     def test_a_hanging_builtin_read_is_bounded(self):
         with unittest.mock.patch.object(jobs, 'JOB_TIMEOUT_S', 0.05):
             out = jobs.run(test_job(mode='hang'), REG)
@@ -325,11 +328,19 @@ class MarstekDiscover(unittest.TestCase):
         found, responder = self.run_against(replies)
         self.assertEqual(responder.request['method'], 'Marstek.GetDevice')
         self.assertEqual(responder.request['params'], {'ble_mac': '0'})
-        self.assertEqual([f['host'] for f in found], ['192.0.2.7', '127.0.0.1'])
+        self.assertEqual([f['host'] for f in found], ['127.0.0.1', '127.0.0.1'])  # the source address of the datagram
         self.assertEqual(found[0]['naam'], 'VenusE')
+        self.assertIn('reports ip 192.0.2.7', found[0]['info'])
         self.assertIn('155', found[0]['info'])
         self.assertIn('home', found[0]['info'])
         self.assertEqual(found[1]['naam'], 'VenusC')
+        self.assertNotIn('reports ip', found[1]['info'])
+
+    def test_deeply_nested_reply_is_skipped(self):
+        # too big for one datagram on macOS, so checked on the reply parser: RecursionError must not end the search
+        self.assertIsNone(marstek_udp._device(b'[' * 60000, ('127.0.0.1', 30000), 1))
+        ok = json.dumps({'id': 1, 'result': {'device': 'VenusE'}}).encode()
+        self.assertEqual(marstek_udp._device(ok, ('127.0.0.1', 30000), 1)['naam'], 'VenusE')
 
     def test_at_most_twenty(self):
         def replies(request_id):
@@ -413,6 +424,16 @@ class Loop(unittest.TestCase):
         self.assertTrue(after)
         self.assertLessEqual((after[0] - jumped[0]).total_seconds(), 61)
 
+    def test_no_poll_starts_shortly_before_a_quarter_tick(self):
+        self.clock = [NOW.replace(minute=44)]  # 09:44:05; the next tick (09:45:00.5) runs a step
+        bridge, wait = self.make(stop_after=14)
+        entry.run(bridge, wait, lambda: self.clock[0])
+        due = NOW.replace(minute=45, second=0, microsecond=500000)
+        polls = [t for kind, t in self.events if kind == 'poll' and t < due]
+        self.assertTrue(polls)
+        self.assertTrue(all((due - t).total_seconds() >= jobs.job_reserve_s() for t in polls))
+        self.assertEqual(self.ticks()[1], due)
+
     def test_a_failing_poll_stops_polling_until_the_next_tick(self):
         bridge, wait = self.make(lambda test: False, stop_after=4)
         entry.run(bridge, wait, lambda: self.clock[0])
@@ -461,6 +482,7 @@ class PollJob(unittest.TestCase):
         self.assertEqual(body['resultaat']['lezing']['soc'], 50.5)
         self.assertNotIn('hunter2', json.dumps(body))
         self.assertEqual(FakeBat.commanded, [])
+        self.assertEqual(container.timeouts, [jobs.JOB_HTTP_TIMEOUT_S, jobs.JOB_HTTP_TIMEOUT_S])
 
     def test_failure_is_posted_with_fout(self):
         bridge, container = self.bridge({JOB_PATH: {'job': test_job(mode='crash')}})
@@ -481,7 +503,7 @@ class PollJob(unittest.TestCase):
             self.assertFalse(bridge.poll_job())
 
         class Refusing(FakeContainer):
-            def post(self, path, body):
+            def post(self, path, body, timeout=None):
                 raise OSError('down')
 
         bridge.container = Refusing({JOB_PATH: {'job': test_job()}})
