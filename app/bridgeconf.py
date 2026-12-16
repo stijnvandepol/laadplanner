@@ -6,6 +6,7 @@ from the household profile, not from here; a battery may lower its own limit wit
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -343,21 +344,38 @@ def _stored_settings(stored: Any, slot: str, item: dict) -> dict:
     return {}
 
 
-# a setting that says where the device is: a restored secret may only go to the address it was saved with
-ADDRESS_KEY = re.compile(r'host|url|addr|adres|endpoint|^ip$|_ip$|^ip_', re.I)
-ADDRESS_CHANGED = 'Vul het wachtwoord opnieuw in: het adres is gewijzigd'
+# A '***' in a test is restored only for exactly the saved device: no key-name guessing about which setting is an
+# address (a custom driver may call it anything), so any other changed setting means the password must be typed again.
+SECRET_RETYPE = 'Vul het wachtwoord opnieuw in: een instelling van dit apparaat is gewijzigd'
 
 
-def _address_changed(stored: Any, slot: str, item: dict) -> bool:
-    """True when the item holds a '***' and an address-like setting differs from the stored device (same slot, name
-    and driver). Without address-like settings nothing can be redirected, so the secret is restored as before."""
+def _same_value(a: Any, b: Any) -> bool:
+    """Equal as the form sends it: strings without surrounding spaces, numbers (or numeric strings) by value."""
+    def norm(v):
+        if isinstance(v, bool) or v is None:
+            return v
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, str):
+            v = v.strip()
+            try:
+                f = float(v)
+            except ValueError:
+                return v
+            return f if math.isfinite(f) else v
+        return json.dumps(v, sort_keys=True)
+    return norm(a) == norm(b)
+
+
+def _changed_with_secret(stored: Any, slot: str, item: dict) -> bool:
+    """Fail closed: True when the item holds a '***' and any other setting differs from the stored device of the same
+    slot, name and driver (a changed, added or removed value)."""
     settings = item.get('settings') if isinstance(item.get('settings'), dict) else {}
     if MASK not in settings.values():
         return False
     before = _stored_settings(stored, slot, item)
-    norm = lambda v: str(v).strip() if v is not None else ''  # noqa: E731
-    keys = {k for k in (*settings, *before) if isinstance(k, str) and ADDRESS_KEY.search(k)}
-    return any(norm(settings.get(k)) != norm(before.get(k)) for k in keys)
+    keys = {k for k, v in settings.items() if v != MASK} | {k for k in before if settings.get(k) != MASK}
+    return any(k not in settings or k not in before or not _same_value(settings[k], before[k]) for k in keys)
 
 
 def restore_masked(payload: dict, stored: dict | None) -> dict:
@@ -421,8 +439,8 @@ def job_request(payload: Any, stored: dict | None, custom: Any = None) -> dict:
     item = {'driver': driver, 'settings': payload.get('settings') if payload.get('settings') is not None else {}}
     if name is not None:
         item['naam'] = name
-    if _address_changed(stored, slot, item):  # a saved password never goes to a newly typed or scanned address
-        raise Invalid(ADDRESS_CHANGED)
+    if _changed_with_secret(stored, slot, item):  # a saved password never goes to a changed device (a new address)
+        raise Invalid(SECRET_RETYPE)
     wrapped = {'meter': item} if slot == 'meter' else {slot: [item]}
     restored = restore_masked(wrapped, stored)
     item = restored['meter'] if slot == 'meter' else restored[slot][0]

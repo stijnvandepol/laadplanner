@@ -661,34 +661,40 @@ class Jobs(unittest.TestCase):
         self.assertIn('***', seen['resultaat']['fout'])
         self.assertNotIn('hunter2', json.dumps(self.stored_job()))  # nothing secret left in the job afterwards
 
-    def test_saved_secret_never_goes_to_a_changed_address(self):
+    def test_saved_secret_never_goes_to_a_changed_device(self):
         self.custom_config()
         base = {'soort': 'test', 'slot': 'accus', 'driver': 'my_bat', 'naam': 'accu-1'}
         for settings in ({'host': '192.0.2.66', 'secret': '***'}, {'host': '', 'secret': '***'}, {'secret': '***'}):
             with self.assertRaises(control.BadRequest) as ctx:
                 api.api_bridge_job_zet({**base, 'settings': settings}, nu=T0)
-            self.assertEqual(str(ctx.exception), bridgeconf.ADDRESS_CHANGED)
+            self.assertEqual(str(ctx.exception), bridgeconf.SECRET_RETYPE)
             self.assertIsNone(self.stored_job())  # refused before anything was stored
-        # whitespace around the same address is the same address
+        # the unchanged saved device (whitespace around a value is the same value) gets its secret
         api.api_bridge_job_zet({**base, 'settings': {'host': ' h ', 'secret': '***'}}, nu=T0)
         self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['settings']['secret'], 'hunter2')
         # a typed password with a new address is fine: nothing stored is sent
         api.api_bridge_job_zet({**base, 'settings': {'host': '192.0.2.66', 'secret': 'new'}}, nu=T0)
         self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['settings']['host'], '192.0.2.66')
 
-    def test_changed_url_of_a_generic_driver_does_not_get_the_secret(self):
-        item = {'driver': 'generic_http', 'naam': 'accu-1', 'settings': {'read_url': 'http://a/x', 'token': 's3'}}
-        stored_cfg = {'accus': [item]}
-        moved = {**item, 'settings': {'read_url': 'http://evil/x', 'token': '***'}}
-        same = {**item, 'settings': {'read_url': 'http://a/x', 'token': '***'}}
-        self.assertTrue(bridgeconf._address_changed(stored_cfg, 'accus', moved))
-        self.assertFalse(bridgeconf._address_changed(stored_cfg, 'accus', same))
-
-    def test_driver_without_an_address_field_restores_as_before(self):
-        stored_cfg = {'meter': {'driver': 'cloud', 'settings': {'account': 'me', 'password': 'pw1'}}}
-        item = {'driver': 'cloud', 'settings': {'account': 'other', 'password': '***'}}
-        self.assertFalse(bridgeconf._address_changed(stored_cfg, 'meter', item))
-        self.assertEqual(bridgeconf.restore_masked({'meter': item}, stored_cfg)['meter']['settings']['password'], 'pw1')
+    def test_any_changed_setting_withholds_the_secret_whatever_its_name(self):
+        saved = {'driver': 'x', 'naam': 'accu-1', 'settings': {'server': 'a.lan', 'port': 30000, 'token': 's3'}}
+        cfg = {'accus': [saved]}
+        same = {**saved, 'settings': {'server': 'a.lan', 'port': '30000', 'token': '***'}}
+        self.assertFalse(bridgeconf._changed_with_secret(cfg, 'accus', same))
+        for changed in (
+            {'server': 'evil.lan', 'port': 30000, 'token': '***'},
+            {'server': 'a.lan', 'port': 30001, 'token': '***'},
+            {'server': 'a.lan', 'token': '***'},
+            {'server': 'a.lan', 'port': 30000, 'base': '/x', 'token': '***'},
+        ):
+            self.assertTrue(bridgeconf._changed_with_secret(cfg, 'accus', {**saved, 'settings': changed}), changed)
+        # only the placeholder, the driver has no other settings: restored as before
+        alone = {'meter': {'driver': 'cloud', 'settings': {'password': 'pw1'}}}
+        item = {'driver': 'cloud', 'settings': {'password': '***'}}
+        self.assertFalse(bridgeconf._changed_with_secret(alone, 'meter', item))
+        self.assertEqual(bridgeconf.restore_masked({'meter': item}, alone)['meter']['settings']['password'], 'pw1')
+        # without a '***' nothing stored is used, so nothing is checked
+        self.assertFalse(bridgeconf._changed_with_secret(cfg, 'accus', {**saved, 'settings': {'server': 'b'}}))
 
     def test_unsaved_device_can_be_tested(self):
         self.custom_config()
