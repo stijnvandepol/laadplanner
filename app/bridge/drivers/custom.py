@@ -32,11 +32,13 @@ Known limits:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import itertools
 import math
 import os
 import re
+import stat
 import sys
 import threading
 import time
@@ -106,6 +108,11 @@ class _Slot:
         self.what = what
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+
+    def busy(self) -> bool:
+        """True while a call (one that timed out included) still runs."""
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
 
     def run(self, fn, *args, timeout: float | None = None):
         box = {}
@@ -235,6 +242,8 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
     if info is None:
         info = class_slot.run(inspect, cls)
     role, holds, searches = info['role'], info['holds'], info['searches']
+    # an own validate is worth a call before a build; the default one only builds the driver, as the build does
+    own_validate = getattr(cls.validate, '__func__', None) is not Driver.validate.__func__
     fields = [dict(f) for f in info['fields']]
 
     def build(settings):
@@ -247,6 +256,7 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
         HOLDS_LAST_POWER = (role == 'battery') if holds is None else holds
         SEARCHES = searches
         WRAPS = cls
+        VALIDATES = own_validate
 
         def __init__(self, settings: dict):
             super().__init__(settings)
@@ -317,8 +327,18 @@ def signature(directory) -> tuple:
 
 
 def _read(path: Path) -> bytes:
-    with open(path, 'rb') as f:
-        return f.read(MAX_FILE_BYTES + 1)
+    """At most MAX_FILE_BYTES + 1 bytes of a regular file. Opened non-blocking and checked on the open descriptor,
+    so a FIFO, socket or device named like a driver never blocks the scan; anything but a regular file is an OSError."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_CLOEXEC', 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, 'not a regular file')
+        with os.fdopen(fd, 'rb') as f:
+            fd = None
+            return f.read(MAX_FILE_BYTES + 1)
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def content(directory) -> tuple:

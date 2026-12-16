@@ -8,6 +8,7 @@ Positive power is import from the grid, negative is export. Replace the URL, the
 your own device. Try it with:  python -m bridge.check demo_meter.py host=<address>   (run from app/)
 """
 
+import http.client
 import json
 
 from bridge.drivers import OPENER, TIMEOUT_S, Driver, DriverError, field, number
@@ -33,7 +34,7 @@ class DemoMeter(Driver):
         try:
             with OPENER.open(self.url, timeout=TIMEOUT_S) as resp:
                 data = json.loads(resp.read(1_000_000).decode('utf-8'))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # HTTPException: a garbled answer
             raise DriverError(f'meter not reachable: {exc}') from exc
         if not isinstance(data, dict):
             raise DriverError('meter gave an unexpected answer')

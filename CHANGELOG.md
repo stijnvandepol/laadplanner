@@ -32,6 +32,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
   silent. `GET /api/bridge/job` answers an extra `opgehaald` field (additive).
 - "Bridge last seen" also counts the bridge's configuration fetches and job polls (written at most once a minute), so a
   healthy bridge no longer shows up to an hour old.
+- Bridge stop: once SIGTERM or SIGINT arrives no new job is fetched or started, a running test or search is left
+  behind at once and no tick follows, so the 0 W holds go out promptly. The compose example sets
+  `stop_grace_period: 60s` on the bridge (Docker's 10 s default could kill it during the holds).
+- The bridge calls a custom driver's `validate` (under the guard) before it builds a device and in a test job; a
+  failure leaves the device broken with the driver's message. `bridge.check` does the same.
+- A test whose previous read of the same driver still hangs answers `driver still busy` at once instead of starting
+  another thread per click.
+- A FIFO or other non-regular file named `*.py` in the drivers folder no longer blocks the folder scan.
+- `bridge.check` replaces every command-line setting value by `***` in a driver's error text.
+- The driver template has no `NAME` (the file name is the name), so two copies no longer clash; the demo meter also
+  catches a garbled HTTP answer. Docs: `geheim` in `GET /api/v1/bridge`, `BRIDGE_DRIVERS` in the bridge's variable
+  table, empty optional fields are absent from `settings`, `watt` is an int within +-100000, the English button names.
 - A job poll right after an expired job was purged no longer fails when the clock stepped back; the driver report is
   written under the same lock as the other writers; the dashboard's auto-refresh survives a missing `start.js`.
 

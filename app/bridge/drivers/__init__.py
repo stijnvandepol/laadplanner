@@ -232,4 +232,6 @@ def make(name: str, settings: dict) -> Driver:
         cls = registry()[name]
     except (KeyError, TypeError):
         raise DriverError(f'unknown driver: {name}') from None
+    if getattr(cls, 'VALIDATES', False):  # a custom driver with its own validate: those checks first, under its guard
+        cls.validate(dict(settings or {}))
     return cls(settings)

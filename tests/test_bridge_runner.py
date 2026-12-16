@@ -12,6 +12,7 @@ import unittest.mock
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
@@ -647,7 +648,7 @@ class Loop(Base):
         out = io.StringIO()
         seen = {}
 
-        def fake_run(bridge, wait, clock=None):
+        def fake_run(bridge, wait, clock=None, stopped=None):
             seen['live'] = bridge.live
             bridge.tick(NOW)
 
@@ -890,6 +891,13 @@ class HoldsLastPower(Base):
         held = runner.hold_batteries({'accu-1': self.b1, 'accu-2': self.b2}, NAMES, self.state, NOW, 'bridge stopt')
         self.assertEqual(held, [])
         self.assertIn('accu-1 niet op 0 W gezet (bridge stopt): device not reachable', self.state.reported)
+
+    def test_compose_gives_the_holds_time_to_run(self):
+        root = Path(__file__).resolve().parent.parent
+        compose = (root / 'docker-compose.yml').read_text(encoding='utf-8')
+        bridge = compose[compose.index('# bridge:') :]
+        self.assertIn('stop_grace_period: 60s', bridge)
+        self.assertIn('stop_grace_period', (root / 'docs' / 'bridge.md').read_text(encoding='utf-8'))
 
     def test_main_stops_the_bridge(self):
         env = {'BRIDGE_URL': 'http://127.0.0.1:9', 'BRIDGE_TOKEN': 't', 'BRIDGE_LIVE': '1', 'BRIDGE_STATE': self.path}

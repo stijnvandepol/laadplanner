@@ -4,15 +4,18 @@
   never calls ``set_power``.
 * ``zoek``: call the driver's ``discover()`` classmethod (None = the driver cannot search).
 
-Jobs run in the bridge loop thread, one at a time, never next to a tick: a custom driver's class slot (shared by its
-constructor, ``validate`` and ``discover``) is then never busy because of a job when the tick needs it. A custom
-driver is already guarded (each call at most ``custom.CALL_TIMEOUT_S``); a built-in one gets the same time limit here
-for ``read()`` and ``discover()``. So a test job takes at most two guarded calls (constructor and read), a search one.
+Jobs run one at a time, never next to a tick (the loop waits for a job before it ticks): a custom driver's class slot
+(shared by its constructor, ``validate`` and ``discover``) is then never busy because of a job when the tick needs it.
+A custom driver is already guarded (each call at most ``custom.CALL_TIMEOUT_S``); a built-in one gets the same time
+limit here for ``read()`` and ``discover()``. So a test job of a custom driver takes at most three guarded calls
+(its own ``validate`` if it has one, constructor and read), a search one. A read that outlived its limit is not started
+again for the same driver while its thread still runs: the test answers 'driver still busy' (one stuck thread per
+driver, not per click).
 
-Worst case for the bridge loop (see ``job_reserve_s``): job GET (``JOB_HTTP_TIMEOUT_S``) + the job (custom: constructor
-and read, 2 x ``custom.CALL_TIMEOUT_S``; built-in: ``JOB_TIMEOUT_S``) + result POST (``JOB_HTTP_TIMEOUT_S``), about
-26 s. The loop starts no poll when less than that is left before a quarter tick, so a step is never delayed by a job;
-a status tick in between can be delayed by at most that much.
+Worst case for the bridge loop (see ``job_reserve_s``): job GET (``JOB_HTTP_TIMEOUT_S``) + the job (custom: 3 x
+``custom.CALL_TIMEOUT_S``; built-in: ``JOB_TIMEOUT_S``) + result POST (``JOB_HTTP_TIMEOUT_S``), about 36 s. The loop
+starts no poll when less than that is left before a quarter tick, so a step is never delayed by a job; a status tick in
+between can be delayed by at most that much. The container gives a picked-up job more than that (``api.JOB_BUSY_S``).
 
 The result holds no setting values: the reading is cut to the numbers of the role's read keys and every text is
 scrubbed (URLs), bounded and has the values of settings that may be secret replaced by ``***`` (fail closed: only
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import re
 import time
+import weakref
 
 from bridge.drivers import TIMEOUT_S, Driver, DriverError, clean_found, custom, scrub
 
@@ -38,7 +42,20 @@ MASK = '***'
 
 def job_reserve_s() -> float:
     """The longest a poll with a job can take (read at call time, so patched timeouts count)."""
-    return 2 * JOB_HTTP_TIMEOUT_S + max(2 * custom.CALL_TIMEOUT_S, JOB_TIMEOUT_S)
+    return 2 * JOB_HTTP_TIMEOUT_S + max(3 * custom.CALL_TIMEOUT_S, JOB_TIMEOUT_S)
+
+
+# per driver class: the slot of the last test read (custom: the instance's guard; built-in: one slot per class), so a
+# read that hangs is not started again while its thread runs
+_read_slots: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_builtin_slots: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _builtin_slot(cls) -> custom._Slot:
+    slot = _builtin_slots.get(cls)
+    if slot is None:
+        slot = _builtin_slots[cls] = custom._Slot(f'job {cls.__name__}')
+    return slot
 
 
 def _fail(text: str) -> dict:
@@ -90,19 +107,27 @@ def _call(cls: type[Driver], fn):
     """``fn()`` under a time limit: a custom (guarded) driver has its own, a built-in one gets JOB_TIMEOUT_S."""
     if getattr(cls, 'WRAPS', None) is not None:
         return fn()
-    return custom._Slot(f'job {cls.__name__}').run(fn, timeout=JOB_TIMEOUT_S)
+    return _builtin_slot(cls).run(fn, timeout=JOB_TIMEOUT_S)
 
 
 def _test(cls: type[Driver], job: dict, hidden: list[str]) -> dict:
     slot, settings = job.get('slot'), job.get('settings')
     if slot not in SLOT_ROLE:
         return _fail('unknown slot')
+    guarded = getattr(cls, 'WRAPS', None) is not None
+    earlier = _read_slots.get(cls) if guarded else _builtin_slot(cls)
+    if earlier is not None and earlier.busy():
+        return _fail('driver still busy')
     started = time.monotonic()
     try:
+        if getattr(cls, 'VALIDATES', False):  # as when the bridge builds the device: its own checks, under its guard
+            cls.validate(dict(settings))
         driver = cls(dict(settings))
         role = driver.ROLE
         if role != SLOT_ROLE[slot]:
             return _fail(f'this is not a {SLOT_ROLE[slot]} driver (role {role})')
+        if guarded and isinstance(getattr(driver, '_slot', None), custom._Slot):
+            _read_slots[cls] = driver._slot
         reading = _call(cls, lambda: custom._clean(driver.read(), role))
     except Exception as e:  # noqa: BLE001 - the driver's own code
         return _fail(_redact(_error_text(e), hidden))

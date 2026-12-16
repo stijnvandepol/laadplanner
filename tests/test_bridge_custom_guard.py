@@ -39,6 +39,7 @@ class Guard(Fixture):
         self.assertEqual(str(ctx.exception), 'driver still busy')
         self.assertLessEqual(threading.active_count(), before)  # no thread per refused call
         state['hang'] = False
+        self.timeouts(5)  # the call that works after the release gets the generous limit
         gate.set()
         self.assertEqual(self.until_free(driver.read), dict.fromkeys(drivers.READ_KEYS['battery']) | {'soc': 40})
 
@@ -64,6 +65,7 @@ class Guard(Fixture):
                 cls.validate({})
             self.assertEqual(str(ctx.exception), 'driver still busy')
         self.assertLessEqual(threading.active_count(), before)
+        self.timeouts(5)
         gate.set()
         self.until_free(lambda: cls.validate({}))
 

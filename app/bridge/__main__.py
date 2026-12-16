@@ -9,11 +9,13 @@ state file is used while the container is down), then runs a step when a new UTC
 start-up) and a status call otherwise. Before that it re-scans the drivers folder when a file was added, removed or
 changed (name, modification time, size) and then rebuilds the devices; load errors are logged once per change.
 Between the minute ticks it asks the container every JOB_POLL_S seconds for a job from the dashboard ("test this
-device", "search"; see jobs.py), runs it in this same thread and posts the result. A job never runs during a tick, and
-a failing poll is logged at debug level only and not repeated until the next tick. SIGTERM and SIGINT stop it after
-the cycle that is running; a live bridge then sends a 0 W hold to every battery
-whose driver keeps its last power (a crash or power loss cannot do that). Logs go to stdout; the token and device
-settings are never logged.
+device", "search"; see jobs.py), runs it in a worker thread while the loop waits for it, and posts the result. A job
+never runs during a tick, and a failing poll is logged at debug level only and not repeated until the next tick.
+SIGTERM and SIGINT stop it after the cycle that is running: no new job is fetched or started, a running job is left
+behind at once (its result is not posted) and no tick follows; a live bridge then sends a 0 W hold to every battery
+whose driver keeps its last power (a crash or power loss cannot do that). Each hold may take up to the guard's 10 s,
+so give the container time to stop (``stop_grace_period: 60s`` in docker-compose.yml). Logs go to stdout; the token and
+device settings are never logged.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ REPORT_EVERY_S = 3600  # report the catalogue at least this often, so a containe
 TICK_MARGIN_S = 0.5  # wake this long after the full minute, so the clock has surely passed it
 JOB_POLL_S = 5  # between ticks, ask the container this often for a job from the dashboard
 JOB_PATH = '/api/v1/bridge/job'
+STOP_CHECK_S = 0.1  # while a job runs, look this often whether a stop was requested
 
 
 def _valid_config(answer) -> bool:
@@ -68,10 +71,12 @@ class Bridge:
         version: str,
         make_drivers=runner.build_drivers,
         drivers_dir: str | os.PathLike | None = None,
+        stop_event: threading.Event | None = None,
     ):
         self.container, self.state, self.live, self.version = container, state, live, version
         self.make_drivers = make_drivers
         self.drivers_dir = drivers_dir
+        self.stop_event = stop_event if stop_event is not None else threading.Event()  # set by SIGTERM / SIGINT
         self.load_errors: list[dict] = []
         self._stat_sig: tuple | None = None  # names, mtimes and sizes in the drivers folder at the last look
         self._drivers_sig: tuple | None = None  # names and content hashes at the last load
@@ -146,9 +151,26 @@ class Bridge:
         self._report_error = None
         self._reported_key, self._reported_at = key, now
 
+    def _run_job(self, job: dict) -> dict | None:
+        """The job's result, or None when a stop was requested before it ended: the job's worker thread (a daemon)
+        is left behind, so the stop goes on to the 0 W holds at once."""
+        box = {}
+        worker = threading.Thread(
+            target=lambda: box.update(result=jobs.run(job, drivers.registry())), name='bridge job', daemon=True
+        )
+        worker.start()
+        while worker.is_alive():
+            if self.stop_event.wait(STOP_CHECK_S):
+                log.info('job %s left behind: the bridge stops', job.get('soort'))
+                return None
+        return box.get('result') or {'ok': False, 'fout': 'job failed'}
+
     def poll_job(self) -> bool:
-        """Ask the container for a job, run it here (in the loop thread) and post the result. False when the container
-        could not be asked: the loop then waits for the next tick. Failures are logged at debug level only."""
+        """Ask the container for a job, run it (the loop waits for it, see _run_job) and post the result. False when
+        the container could not be asked or a stop was requested: the loop then waits for the next tick or ends.
+        Failures are logged at debug level only."""
+        if self.stop_event.is_set():
+            return False
         try:
             answer = self.container.get(JOB_PATH, timeout=jobs.JOB_HTTP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 - an older or unreachable container: quiet, the next tick goes on
@@ -157,7 +179,11 @@ class Bridge:
         job = answer.get('job') if isinstance(answer, dict) else None
         if not isinstance(job, dict) or not isinstance(job.get('id'), str):
             return True
-        result = jobs.run(job, drivers.registry())
+        if self.stop_event.is_set():  # the stop came during the GET: the job is not started
+            return False
+        result = self._run_job(job)
+        if result is None:
+            return False
         body = {'id': job['id'], 'ok': result['ok']}
         if result['ok']:
             body['resultaat'] = {k: v for k, v in result.items() if k != 'ok'}
@@ -294,11 +320,17 @@ def _poll(bridge) -> bool:
         return False
 
 
-def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datetime] = _now) -> None:
+def run(
+    bridge: Bridge,
+    wait: Callable[[float], bool],
+    clock: Callable[[], datetime] = _now,
+    stopped: Callable[[], bool] | None = None,
+) -> None:
     """Tick at start and after every full minute until ``wait`` returns True (stop requested); in between, poll for a
     job every JOB_POLL_S seconds. The time of the next tick is fixed when a tick ends, so a long job delays that tick
     by at most its own duration and never skips it. Before a quarter tick (a step) no poll starts in the last
-    ``jobs.job_reserve_s()`` seconds, so a job never delays a step."""
+    ``jobs.job_reserve_s()`` seconds, so a job never delays a step. ``stopped`` (the stop event's ``is_set``) is asked
+    after a poll, so a stop that came during a job does not run another tick first."""
     bridge.tick(clock())
     while True:
         now = clock()
@@ -318,6 +350,8 @@ def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datet
             quarter = due.minute % 15 == 0
             if remaining > 0 and polling and not (quarter and remaining < jobs.job_reserve_s()):
                 polling = _poll(bridge)
+                if stopped is not None and stopped():
+                    return
         bridge.tick(clock())
 
 
@@ -366,8 +400,8 @@ def main(argv: list[str] | None = None) -> int:
             state.path,
         )
         drivers_dir = os.environ.get('BRIDGE_DRIVERS', '').strip() or DEFAULT_DRIVERS
-        bridge = Bridge(container, state, live=live, version=__version__, drivers_dir=drivers_dir)
-        run(bridge, stop.wait)
+        bridge = Bridge(container, state, live=live, version=__version__, drivers_dir=drivers_dir, stop_event=stop)
+        run(bridge, stop.wait, stopped=stop.is_set)
         bridge.stop(_now())
         log.info('bridge stopped')
         return 0

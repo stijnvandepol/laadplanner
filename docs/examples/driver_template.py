@@ -9,9 +9,10 @@ stays held at 0 W. Try it with:  python -m bridge.check driver_template.py host=
 # and a helper that turns a value into a finite number or None.
 from bridge.drivers import OPENER, TIMEOUT_S, Driver, DriverError, field, number  # noqa: F401
 
-# The name of the driver as the dashboard shows it. Optional: the file name (without .py) is used when absent.
+# The name of the driver as the dashboard shows it. Optional: the file name (without .py) is used when absent, so a
+# copy named my_meter.py is the driver my_meter. Set it only when you want another name (and give every copy its own).
 # Lowercase letters, digits and _, starting with a letter, at most 40 characters. A built-in name cannot be used.
-NAME = 'my_device'
+# NAME = 'my_device'
 
 
 class MyDevice(Driver):

@@ -1,9 +1,10 @@
 """Try one custom driver: ``python -m bridge.check FILE [key=value ...]`` (run from ``app/``).
 
 Loads the file with the same rules and guard as the bridge, prints its name, role and settings fields, builds the
-driver with the given settings and reads it once, showing the values as the bridge would see them. It never sets a
-power. Exit code 0 when the read worked, 1 otherwise. Setting values are never printed (a password stays out of the
-terminal history of the output).
+driver with the given settings (its ``validate`` first, as the bridge does) and reads it once, showing the values as
+the bridge would see them. It never sets a power. Exit code 0 when the read worked, 1 otherwise. Setting values are
+never printed: every value given on the command line is replaced by ``***`` in a driver's error text too (a password
+stays out of the terminal output).
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import json
 import math
 import sys
 
-from bridge import runner
+from bridge import jobs, runner
 from bridge.drivers import READ_KEYS, DriverError, custom
 
 USAGE = 'usage: python -m bridge.check FILE [key=value ...]'
@@ -63,14 +64,17 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 print(f'{key} must be a number', file=sys.stderr)
                 return 1
+    hidden = sorted({str(v).strip() for v in settings.values()} - {''}, key=len, reverse=True)
     try:
+        if getattr(cls, 'VALIDATES', False):  # the driver's own checks first, as the bridge does
+            cls.validate(dict(settings))
         driver = cls(settings)
     except DriverError as e:
-        print(f'not built: {e}', file=sys.stderr)
+        print(f'not built: {jobs._redact(str(e), hidden)}', file=sys.stderr)
         return 1
     reading, error = runner._read(driver, READ_KEYS[driver.ROLE])
     if error:
-        print(f'read failed: {error}', file=sys.stderr)
+        print(f'read failed: {jobs._redact(error, hidden)}', file=sys.stderr)
         return 1
     print(f'reading ({driver.ROLE}, unknown = null):')
     print(json.dumps(reading, indent=2))

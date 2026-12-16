@@ -171,8 +171,10 @@ class Rescan(Fixture):
     def test_main_uses_bridge_drivers(self):
         seen = {}
 
-        def fake_run(bridge, wait, clock=None):
+        def fake_run(bridge, wait, clock=None, stopped=None):
             seen['dir'] = bridge.drivers_dir
+            # the signal handler's event reaches the job poll and the loop
+            seen['stop'] = (wait == bridge.stop_event.wait, stopped == bridge.stop_event.is_set)
 
         env = {
             'BRIDGE_URL': 'http://127.0.0.1:9',
@@ -188,6 +190,7 @@ class Rescan(Fixture):
         ):
             entry.main([])
         self.assertEqual(seen['dir'], str(self.dir))
+        self.assertEqual(seen['stop'], (True, True))
         env.pop('BRIDGE_DRIVERS')
         with (
             redirect_stdout(io.StringIO()),
@@ -247,6 +250,44 @@ class Cli(Fixture):
         code, text = self.run_check(str(skipped), 'host=x')
         self.assertEqual(code, 1)
         self.assertIn('skips this file', text)
+
+    def test_driver_errors_never_print_setting_values(self):
+        leaky = write(
+            self.dir,
+            'leaky.py',
+            'from bridge.drivers import Driver, DriverError\n'
+            'class X(Driver):\n'
+            "    ROLE = 'meter'\n"
+            '    def __init__(self, settings):\n'
+            '        super().__init__(settings)\n'
+            "        if settings.get('mode') == 'build':\n"
+            "            raise DriverError('login ' + settings['token'] + ' at ' + settings['host'] + ' refused')\n"
+            '    def read(self):\n'
+            '        s = self.settings\n'
+            "        raise DriverError('read with ' + s['token'] + ' at ' + s['host'] + ' fail')\n"
+            'DRIVER = X\n',
+        )
+        for extra in (['mode=build'], []):
+            code, text = self.run_check(str(leaky), 'token=hunter2', 'host=192.0.2.77', *extra)
+            self.assertEqual(code, 1)
+            self.assertIn('***', text)
+            self.assertNotIn('hunter2', text)
+            self.assertNotIn('192.0.2.77', text)  # every value from the command line, not only secret-looking ones
+
+    def test_validate_runs_before_the_build(self):
+        picky = write(
+            self.dir,
+            'picky.py',
+            BATTERY.replace(
+                "    ROLE = 'battery'\n",
+                "    ROLE = 'battery'\n\n    @classmethod\n    def validate(cls, settings):\n"
+                '        from bridge.drivers import DriverError\n'
+                "        raise DriverError('validate says no for ' + settings.get('pin', ''))\n",
+            ),
+        )
+        code, text = self.run_check(str(picky), 'pin=8642')
+        self.assertEqual(code, 1)
+        self.assertIn('validate says no for ***', text)
 
     def test_never_calls_set_power(self):
         path = write(

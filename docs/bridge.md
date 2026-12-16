@@ -67,6 +67,12 @@ The environment of the bridge:
 | `BRIDGE_TOKEN` | *(required)* | The container's `DASHBOARD_TOKEN`. Never logged. |
 | `BRIDGE_LIVE` | `0` | `1` = command the batteries. Anything else = trial. |
 | `BRIDGE_STATE` | `/data/bridge-state.json` | Where the bridge remembers the last actions, the last plan and the last configuration. |
+| `BRIDGE_DRIVERS` | `/data/drivers` | Folder with your own driver files (`*.py`), see [`drivers.md`](drivers.md). A missing folder is fine. |
+
+**Give the bridge time to stop.** On `docker compose stop` (SIGTERM) a live bridge fetches no new job, leaves a
+running one behind and sends a 0 W hold to every battery that keeps its last power; each hold may take up to the
+10-second guard. Docker kills a container 10 seconds after SIGTERM by default, so the compose example sets
+`stop_grace_period: 60s` on the bridge service. Keep it when you copy the service.
 
 The state file (mode 0600) holds the device settings including any passwords you typed, so keep `./data-bridge` out of
 your backups-to-the-cloud and out of the repository. The bridge fetches its configuration from the container every
@@ -113,11 +119,14 @@ never sets a power.
 
 ### Test a device and search for devices
 
-Next to each device in the Start tab, **Test dit apparaat** has the bridge build the driver with the values in the
-form (saved or not) and read the device once; the numbers or the error come back to the page. For a driver that can
-search (the Marstek one), **Zoek apparaten** lists devices on the network. Both are **read only**: they never send a
-power to a device. They need a running bridge: the bridge asks the container for a job between its ticks, and a job
-that is not answered within 60 seconds shows as expired.
+Next to each device in the Start tab, **Test dit apparaat** (English dashboard: *Test this device*) has the bridge
+build the driver with the values in the form (saved or not) and read the device once; the numbers or the error come
+back to the page. For a driver that can search (the Marstek one), **Zoek apparaten** (*Search for devices*) lists
+devices on the network. Both are **read only**: they never send a power to a device. They need a running bridge: the
+bridge asks the container for a job between its ticks. A job the bridge does not pick up within 60 seconds expires
+("the bridge does not respond"); a job it picked up has 45 seconds from then to finish, and when that runs out the page
+says the device did not answer in time. The panel *Eigen drivers* (*Custom drivers*) in the step *Zonder Homey*
+(*Without Homey*) also says when the bridge was last seen: it counts every configuration fetch and job poll.
 
 - **A saved password and a test.** The form shows a saved password as `***`. A test restores the stored password only
   when every other setting of that device is unchanged. Changed the address or another value? Type the password again
@@ -255,8 +264,13 @@ volume (`./data-bridge/drivers/`), it does not end in `.py` or starts with `_`, 
 equals a built-in driver, the file is over 256 KB or imports another driver file (not possible), or something at the
 top of the file takes more than 10 seconds. Try `python -m bridge.check` first.
 
-**"Test dit apparaat" or "Zoek apparaten" says the job expired.** The bridge did not pick it up within 60 seconds:
-it is not running, cannot reach the container (see `BRIDGE_URL`), or is busy with a slow device. Check the bridge log.
+**"Test dit apparaat" or "Zoek apparaten" says the bridge does not respond.** The bridge did not pick the job up
+within 60 seconds: it is not running, cannot reach the container (see `BRIDGE_URL`), or is busy with a slow device.
+Check the bridge log.
+
+**It says the bridge got the job but the device did not answer in time.** The bridge is fine; the driver's calls took
+longer than the 45 seconds a picked-up job has (each call into a custom driver stops after 10 seconds). Check that the
+device is on and the address is right.
 
 **A custom driver says `driver timed out` or `driver still busy`.** A call took more than 10 seconds. The stuck
 thread cannot be killed and stays until it ends or the bridge restarts. Do not connect in the constructor; connect in

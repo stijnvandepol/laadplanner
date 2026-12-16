@@ -195,6 +195,13 @@ class TestJob(unittest.TestCase):
         with unittest.mock.patch.object(jobs, 'JOB_TIMEOUT_S', 0.05):
             out = jobs.run(test_job(mode='hang'), REG)
         self.assertEqual(out, {'ok': False, 'fout': 'driver timed out'})
+        slot = jobs._builtin_slot(FakeBat)
+        self.assertEqual(jobs.run(test_job(), REG), {'ok': False, 'fout': 'driver still busy'})
+        for _ in range(300):  # the 0.5 s read ends by itself; then the driver can be tested again
+            if not slot.busy():
+                break
+            time.sleep(0.01)
+        self.assertTrue(jobs.run(test_job(), REG)['ok'])
 
 
 class GuardedJob(Fixture):
@@ -215,6 +222,80 @@ class GuardedJob(Fixture):
         self.timeouts(0.05)
         out = jobs.run(test_job('my_bat', mode='hang'), {'my_bat': custom.guarded(FakeBat)})
         self.assertEqual(out, {'ok': False, 'fout': 'driver timed out'})
+
+    def test_a_test_job_calls_validate_through_the_guard(self):
+        class Picky(FakeBat):
+            @classmethod
+            def validate(cls, settings):
+                if settings.get('port') == 0:
+                    raise DriverError(f'port 0 is not allowed for {settings.get("password")}')
+
+        reg = {'my_bat': custom.guarded(Picky)}
+        self.assertTrue(jobs.run(test_job('my_bat', port=8), reg)['ok'])
+        out = jobs.run(test_job('my_bat', port=0, password='hunter2'), reg)
+        self.assertEqual(out, {'ok': False, 'fout': 'port 0 is not allowed for ***'})
+
+    def test_without_an_own_validate_the_driver_is_built_once(self):
+        builds = []
+
+        class Counted(FakeBat):
+            def __init__(self, settings):
+                super().__init__(settings)
+                builds.append(1)
+
+        self.assertTrue(jobs.run(test_job('my_bat'), {'my_bat': custom.guarded(Counted)})['ok'])
+        self.assertEqual(len(builds), 1)
+
+    def test_a_hanging_read_is_not_started_again_while_its_thread_lives(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        class Stuck(FakeBat):
+            def __init__(self, settings):
+                super().__init__(settings)
+                if settings.get('mode') == 'short':  # from here only read is short (no own validate: built once)
+                    custom.CALL_TIMEOUT_S = 0.05  # (the limit of this constructor call was read before it started)
+
+            def read(self):
+                gate.wait(5)
+                return {'soc': 1}
+
+        reg = {'my_bat': custom.guarded(Stuck)}
+        with unittest.mock.patch.object(custom, 'CALL_TIMEOUT_S', 5):
+            self.assertEqual(jobs.run(test_job('my_bat', mode='short'), reg)['fout'], 'driver timed out')
+        before = threading.active_count()
+        for _ in range(3):  # each click: refused at once, no new thread
+            self.assertEqual(jobs.run(test_job('my_bat'), reg), {'ok': False, 'fout': 'driver still busy'})
+        self.assertLessEqual(threading.active_count(), before)
+        gate.set()
+        self.assertTrue(self.until_ok(lambda: jobs.run(test_job('my_bat'), reg)))
+
+    def test_a_hanging_builtin_read_is_not_started_again_while_its_thread_lives(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        class StuckBuiltin(FakeBat):
+            def read(self):
+                gate.wait(5)
+                return {'soc': 1}
+
+        reg = {'stuck': StuckBuiltin}
+        with unittest.mock.patch.object(jobs, 'JOB_TIMEOUT_S', 0.05):
+            self.assertEqual(jobs.run(test_job('stuck'), reg)['fout'], 'driver timed out')
+        before = threading.active_count()
+        self.assertEqual(jobs.run(test_job('stuck'), reg), {'ok': False, 'fout': 'driver still busy'})
+        self.assertLessEqual(threading.active_count(), before)
+        gate.set()
+        self.assertTrue(self.until_ok(lambda: jobs.run(test_job('stuck'), reg)))
+
+    def until_ok(self, call):
+        for _ in range(300):
+            out = call()
+            if out['ok']:
+                return True
+            self.assertEqual(out['fout'], 'driver still busy')
+            time.sleep(0.01)
+        return False
 
     def test_custom_discover_output_is_cleaned_inside_the_guard(self):
         class Evil(str):
@@ -300,7 +381,8 @@ class Responder:
 
 class MarstekDiscover(unittest.TestCase):
     def setUp(self):
-        for name, value in (('DISCOVER_S', 0.3), ('BROADCAST', '127.0.0.1')):
+        # the search window is the work itself: wide enough that a busy machine still gets the replies in
+        for name, value in (('DISCOVER_S', 1.0), ('BROADCAST', '127.0.0.1')):
             patch = unittest.mock.patch.object(marstek_udp, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -450,6 +532,18 @@ class Loop(unittest.TestCase):
             entry.run(bridge, wait, lambda: self.clock[0])
         self.assertEqual(len(self.ticks()), 2)
 
+    def test_no_tick_after_a_poll_during_which_stop_was_requested(self):
+        stopped = []
+
+        def poll(test):
+            test.clock[0] += timedelta(seconds=60)  # the job ran past the minute, and SIGTERM came meanwhile
+            stopped.append(True)
+            return True
+
+        bridge, wait = self.make(poll, stop_after=40)
+        entry.run(bridge, wait, lambda: self.clock[0], stopped=lambda: bool(stopped))
+        self.assertEqual(len(self.ticks()), 1)  # the start-up tick only: straight on to the 0 W holds
+
     def test_stop_ends_the_wait_between_polls(self):
         bridge, wait = self.make(stop_after=1)
         entry.run(bridge, wait, lambda: self.clock[0])
@@ -496,6 +590,45 @@ class PollJob(unittest.TestCase):
                 bridge, container = self.bridge({JOB_PATH: answer})
                 self.assertTrue(bridge.poll_job())
                 self.assertEqual(container.posts, [])
+
+    def test_no_job_is_fetched_once_stop_is_requested(self):
+        bridge, container = self.bridge({JOB_PATH: {'job': test_job()}})
+        bridge.stop_event.set()
+        self.assertFalse(bridge.poll_job())
+        self.assertEqual((container.gets, container.posts), ([], []))
+
+    def test_a_job_fetched_as_the_stop_comes_is_not_run(self):
+        bridge, container = self.bridge({})
+        built = []
+
+        class Stopping(FakeContainer):
+            def get(self, path, timeout=None):
+                bridge.stop_event.set()  # SIGTERM while the GET was under way
+                return {'job': test_job(mode='record')}
+
+        bridge.container = Stopping({})
+        with unittest.mock.patch.object(FakeBat, '__init__', lambda self, s: built.append(s)):
+            self.assertFalse(bridge.poll_job())
+        self.assertEqual((built, bridge.container.posts), ([], []))
+
+    def test_a_running_job_is_left_behind_when_stop_is_requested(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        class Hangs(FakeBat):
+            def read(self):
+                gate.wait(10)
+                return {'soc': 1}
+
+        bridge, container = self.bridge({JOB_PATH: {'job': test_job('hangs')}})
+        timer = threading.Timer(0.1, bridge.stop_event.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with unittest.mock.patch.dict(drivers.REGISTRY, {'hangs': Hangs}):
+            self.assertFalse(bridge.poll_job())
+        self.assertLess(time.monotonic() - started, 2)  # not the 12 s of the read's time limit
+        self.assertEqual(container.posts, [])
 
     def test_failing_poll_or_post_is_quiet(self):
         bridge, _ = self.bridge({})  # FakeContainer raises KeyError for an unknown path

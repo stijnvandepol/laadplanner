@@ -271,6 +271,46 @@ class Loader(Fixture):
             result = custom.load(where)
             self.assertEqual((result.registry, result.errors), ({}, []))
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'no FIFOs on this platform')
+    def test_a_fifo_named_like_a_driver_never_blocks_the_scan(self):
+        os.mkfifo(self.dir / 'pipe.py')
+        write(self.dir, 'ok.py', BATTERY)
+        box = {}
+
+        def scan():  # in a thread: if the FIFO blocked, the test fails instead of hanging the suite
+            box['content'] = custom.content(self.dir)
+            box['result'] = custom.load(self.dir)
+
+        worker = threading.Thread(target=scan, daemon=True)
+        worker.start()
+        worker.join(10)
+        self.assertFalse(worker.is_alive(), 'the scan blocked on the FIFO')
+        self.assertEqual(box['content'][1][0], 'pipe.py')
+        self.assertNotRegex(box['content'][1][1], r'^[0-9a-f]{64}$')  # an error marker, not a hash
+        self.assertEqual(list(box['result'].registry), ['ok'])
+        self.assertIn('not a regular file', self.errors(box['result'])['pipe.py'])
+
+    def test_building_a_custom_device_runs_its_validate_first(self):
+        from bridge import runner
+
+        class Picky(Driver):
+            ROLE = 'meter'
+
+            @classmethod
+            def validate(cls, settings):
+                if 'port' not in settings:
+                    raise DriverError('port is missing')
+
+            def read(self):
+                return {'net_w': 5}
+
+        drivers.set_custom({'picky': custom.guarded(Picky)})
+        self.assertEqual(runner._build({'driver': 'picky', 'settings': {'port': 1}}).read()['net_w'], 5)
+        broken = runner._build({'driver': 'picky', 'settings': {}})
+        with self.assertRaises(DriverError) as ctx:
+            broken.read()
+        self.assertIn('port is missing', str(ctx.exception))
+
     def test_too_many_drivers(self):
         for i in range(custom.MAX_DRIVERS + 2):
             write(self.dir, f'd{i:02d}.py', BATTERY)
@@ -282,7 +322,14 @@ class Loader(Fixture):
         stop = (self.dir / 'STOP').as_posix()
         write(self.dir, 'hang.py', f'import os, time\nwhile not os.path.exists({stop!r}):\n    time.sleep(0.005)\n')
         write(self.dir, 'ok.py', BATTERY)
-        self.timeouts(0.05)
+        real = custom._load_one
+
+        def short_for_the_hang(path, root, timeout, use_cache):  # ok.py keeps the generous limit: never flaky
+            return real(path, root, 0.05 if path.name == 'hang.py' else timeout, use_cache)
+
+        patch = unittest.mock.patch.object(custom, '_load_one', short_for_the_hang)
+        patch.start()
+        self.addCleanup(patch.stop)
         result = self.load()
         self.assertEqual(list(result.registry), ['ok'])
         self.assertIn('timed out', self.errors(result)['hang.py'])

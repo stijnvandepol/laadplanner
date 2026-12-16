@@ -1,11 +1,13 @@
 """The example drivers in docs/examples load through the real loader and pass the logic of ``bridge.check``."""
 
 import contextlib
+import http.client
 import io
 import json
 import sys
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -42,7 +44,7 @@ def run_check(*argv):
 class ExampleDrivers(unittest.TestCase):
     def test_both_load_with_the_real_loader(self):
         for file, name, role in (
-            ('driver_template.py', 'my_device', 'battery'),
+            ('driver_template.py', 'driver_template', 'battery'),  # no NAME: the file name
             ('demo_meter.py', 'demo_meter', 'meter'),
         ):
             with self.subTest(file=file):
@@ -54,7 +56,7 @@ class ExampleDrivers(unittest.TestCase):
     def test_template_passes_check_and_reports_unknowns(self):
         code, out, err = run_check(str(EXAMPLES / 'driver_template.py'), 'host=192.0.2.1')
         self.assertEqual(code, 0, err)
-        self.assertIn('driver my_device: role battery', out)
+        self.assertIn('driver driver_template: role battery', out)
         self.assertIn('"soc": null', out)
 
     def test_template_never_commands(self):
@@ -75,6 +77,19 @@ class ExampleDrivers(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('driver demo_meter: role meter', out)
         self.assertIn('"net_w": 420', out)
+
+    def test_demo_meter_reports_a_garbled_answer_as_its_own_error(self):
+        _, cls = custom.load_file(EXAMPLES / 'demo_meter.py')
+        driver = cls({'host': '192.0.2.1'})
+        inner = driver._inner
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = http.client.BadStatusLine('garbage')
+        with (
+            unittest.mock.patch.dict(type(inner).read.__globals__, {'OPENER': opener}),
+            self.assertRaises(custom.DriverError) as ctx,
+        ):
+            driver.read()
+        self.assertIn('meter not reachable', str(ctx.exception))
 
     def test_demo_meter_unreachable_fails_check(self):
         code, _, err = run_check(str(EXAMPLES / 'demo_meter.py'), 'host=127.0.0.1:9')
