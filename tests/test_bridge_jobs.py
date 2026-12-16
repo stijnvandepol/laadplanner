@@ -147,6 +147,17 @@ class TestJob(unittest.TestCase):
         self.assertIn('http://h/a', text)
         self.assertLessEqual(len(text), 300)
 
+    def test_a_secret_cut_off_at_the_length_limit_is_hidden_too(self):
+        text = 'x' * 296 + 'hunter2'  # the guard cuts error texts to 300 characters: 'hunt' would be left
+        self.assertEqual(jobs._redact(text[:300], ['hunter2']), 'x' * 296 + '***')
+        self.assertEqual(jobs._redact('ends with hu', ['hunter2']), 'ends with hu')  # two characters say nothing
+
+    def test_secret_pattern_matches_the_container(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
+        import bridgeconf
+
+        self.assertEqual(jobs.SECRET_KEY.pattern, bridgeconf.SECRET_KEY.pattern)
+
     def test_constructor_errors_are_reported_without_secrets(self):
         out = jobs.run(test_job(mode='build', password='hunter2'), REG)
         self.assertFalse(out['ok'])
@@ -386,6 +397,21 @@ class Loop(unittest.TestCase):
         ticks = self.ticks()
         self.assertGreaterEqual(len(ticks), 2)
         self.assertEqual(ticks[1], NOW.replace(minute=32, second=20))  # right after the job, not a minute later
+
+    def test_a_clock_step_back_does_not_stall_the_ticks(self):
+        bridge, wait = self.make(stop_after=40)
+        jumped = []
+
+        def stepping(seconds):
+            if len(self.waits) == 2 and not jumped:
+                self.clock[0] -= timedelta(minutes=10)  # NTP corrects the clock during a wait
+                jumped.append(self.clock[0])
+            return wait(seconds)
+
+        entry.run(bridge, stepping, lambda: self.clock[0])
+        after = [t for t in self.ticks() if t < NOW]
+        self.assertTrue(after)
+        self.assertLessEqual((after[0] - jumped[0]).total_seconds(), 61)
 
     def test_a_failing_poll_stops_polling_until_the_next_tick(self):
         bridge, wait = self.make(lambda test: False, stop_after=4)

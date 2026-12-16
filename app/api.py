@@ -523,6 +523,12 @@ def _job_state(job, nu):
     return job['staat']
 
 
+def _forget_if_expired(con, job, nu):
+    """An expired job drops its settings and possible secrets (the bridge or the dashboard poll sees it first)."""
+    if _job_state(job, nu) == 'verlopen' and ('settings' in job or job.get('verberg')):
+        kv_zet(con, 'bridge_job', {k: v for k, v in job.items() if k not in ('settings', 'verberg')})
+
+
 def _same_id(job, job_id):
     return job is not None and isinstance(job_id, str) and hmac.compare_digest(job['id'].encode(), job_id.encode())
 
@@ -547,8 +553,10 @@ def api_bridge_job(job_id, nu=None):
     """For the dashboard: the state of a job and its filtered result; never its settings. An unknown or replaced id
     reads as 'verlopen', so the page stops waiting."""
     nu = time.time() if nu is None else nu
-    with db() as con:
+    with _lock, db() as con:
         job = _job(con)
+        if job is not None:
+            _forget_if_expired(con, job, nu)
     if not _same_id(job, job_id):
         return {'staat': 'verlopen', 'soort': None, 'resultaat': None}
     staat = _job_state(job, nu)
@@ -562,8 +570,8 @@ def api_bridge_job_haal(nu=None):
     with _lock, db() as con:
         job = _job(con)
         if job is None or job['staat'] != 'wacht' or _job_state(job, nu) == 'verlopen':
-            if job is not None and _job_state(job, nu) == 'verlopen' and ('settings' in job or job.get('verberg')):
-                kv_zet(con, 'bridge_job', {k: v for k, v in job.items() if k not in ('settings', 'verberg')})
+            if job is not None:
+                _forget_if_expired(con, job, nu)
             return {'job': None}
         out = {k: job[k] for k in ('id', 'soort', 'driver', 'slot', 'settings')}
         job = {k: v for k, v in job.items() if k != 'settings'}

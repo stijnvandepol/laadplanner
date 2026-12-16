@@ -426,7 +426,12 @@ def _job_text(value: Any, limit: int, verberg: list[str]) -> str:
     text = scrub(_clean_text(value, limit * 4) or '')
     for secret in verberg:
         text = text.replace(secret, MASK)
-    return CONTROL.sub(' ', text)[:limit].strip()
+    text = CONTROL.sub(' ', text)[:limit].strip()
+    for secret in verberg:  # a cut-off start of a secret at the end (the bridge may have cut the text)
+        for size in range(len(secret) - 1, 2, -1):
+            if text.endswith(secret[:size]):
+                return text[:-size] + MASK
+    return text
 
 
 def check_job_result(job: dict, body: Any) -> dict:

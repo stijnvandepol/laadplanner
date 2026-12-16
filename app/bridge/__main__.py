@@ -303,7 +303,14 @@ def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datet
         now = clock()
         due = now + timedelta(seconds=seconds_to_next_tick(now))
         polling = True
-        while (left := (due - clock()).total_seconds()) > 0:
+        while True:
+            now = clock()
+            left = (due - now).total_seconds()
+            if left > 60 + TICK_MARGIN_S:  # the clock stepped back: aim at its next full minute instead
+                due = now + timedelta(seconds=seconds_to_next_tick(now))
+                left = (due - now).total_seconds()
+            if left <= 0:
+                break
             if wait(min(JOB_POLL_S, left) if polling else left):
                 return
             if clock() < due and polling:

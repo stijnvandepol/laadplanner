@@ -62,9 +62,15 @@ def _hidden_values(cls: type[Driver], settings: dict) -> list[str]:
 
 
 def _redact(text: str, hidden: list[str]) -> str:
+    """Hidden values replaced by '***'; also a cut-off start of one at the end (the text may have been cut)."""
     for value in hidden:
         text = text.replace(value, MASK)
-    return text[:MAX_ERROR]
+    text = text[:MAX_ERROR]
+    for value in hidden:
+        for size in range(len(value) - 1, 2, -1):
+            if text.endswith(value[:size]):
+                return text[:-size] + MASK
+    return text
 
 
 def _call(cls: type[Driver], fn):

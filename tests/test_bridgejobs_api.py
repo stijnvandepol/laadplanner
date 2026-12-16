@@ -507,6 +507,30 @@ class Jobs(unittest.TestCase):
         job = api.api_bridge_job_haal(nu=T0 + 4)['job']
         self.assertEqual((job['id'], job['soort'], job['driver'], job['settings']), (second, 'zoek', 'marstek_udp', {}))
 
+    def test_expired_job_forgets_its_settings_without_a_bridge(self):
+        self.create({'soort': 'test', 'slot': 'meter', 'driver': 'homewizard_p1', 'settings': {'host': 'typed-host'}})
+        job_id = self.stored_job()['id']
+        api.api_bridge_job(job_id, nu=T0 + 30)
+        self.assertIn('settings', self.stored_job())
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 61)['staat'], 'verlopen')  # only the dashboard polls
+        self.assertNotIn('typed-host', json.dumps(self.stored_job()))
+
+    def test_secret_cut_off_by_the_bridge_is_hidden(self):
+        self.custom_config()
+        body = {
+            'soort': 'test',
+            'slot': 'accus',
+            'driver': 'my_bat',
+            'naam': 'accu-1',
+            'settings': {'host': 'h', 'secret': '***'},
+        }
+        job_id = api.api_bridge_job_zet(body, nu=T0)['id']
+        api.api_bridge_job_haal(nu=T0)
+        api.api_bridge_job_resultaat({'id': job_id, 'ok': False, 'fout': 'x' * 290 + 'hunte'}, nu=T0 + 1)
+        fout = api.api_bridge_job(job_id, nu=T0 + 2)['resultaat']['fout']
+        self.assertTrue(fout.endswith('***'))
+        self.assertNotIn('hunte', fout)
+
     def test_expiry(self):
         job_id = self.create()
         self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 61)['staat'], 'verlopen')
