@@ -118,8 +118,6 @@ class Bridge:
     def report_drivers(self, now: datetime) -> None:
         """Tell the container which custom drivers (and load errors) exist: when that changed and at least hourly.
         Only data goes over: names, roles, setting fields. A failure is logged once and retried next minute."""
-        if not self.drivers_dir:
-            return
         body = {
             'drivers': {
                 name: {'rol': entry['rol'], 'velden': entry['velden']}

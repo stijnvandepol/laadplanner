@@ -488,7 +488,7 @@ def api_bridge_zet(p):
         stored = kv_lees(con, 'bridge_config')[0]
         reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
         try:
-            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names, reported)
+            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names, reported, stored)
         except bridgeconf.Invalid as e:
             raise control.BadRequest(str(e)) from e
         kv_zet(con, 'bridge_config', config)

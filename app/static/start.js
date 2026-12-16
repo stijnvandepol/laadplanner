@@ -85,8 +85,8 @@
   let bridgeMelding = '';
   function driverRij(slot, drivers, huidig, naam, id) {
     const rol = SLOT_ROL[slot];
-    // a driver fits the slot by its role; a generic driver (it has a 'role' field) fits every slot
-    const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || d.velden.some(f => f.key === 'role'));
+    // a driver fits the slot by its role; a generic built-in driver (it has a 'role' field) fits every slot; a custom one only its own role
+    const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || (!d.eigen && d.velden.some(f => f.key === 'role')));
     const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
       el('option', { value: '', textContent: t('start.bridge_geen') }),
       ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: n + (d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')') })));

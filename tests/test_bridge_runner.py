@@ -560,7 +560,7 @@ class Loop(Base):
         times = [NOW + timedelta(minutes=m) for m in range(0, 16)]  # 09:31 .. 09:46
         for t in times:
             bridge.tick(t)
-        paths = [p for p, _ in fake.posts]
+        paths = [p for p, _ in fake.posts if p != '/api/v1/bridge/drivers']  # the catalogue report is tested elsewhere
         self.assertEqual(paths[0], '/api/v1/stap')  # at start
         steps = [times[i] for i, p in enumerate(paths) if p == '/api/v1/stap']
         self.assertEqual([s.strftime('%H:%M') for s in steps], ['09:31', '09:45'])

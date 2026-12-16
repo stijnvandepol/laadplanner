@@ -105,11 +105,22 @@ class Report(Fixture):
             self.tick(0)
         self.assertIn('/api/v1/stap', [p for p, _ in self.container.posts])
 
-    def test_no_report_without_a_drivers_folder_setting(self):
+    def test_empty_catalogue_is_still_reported_once_and_hourly(self):
+        # no folder configured: an empty catalogue lets the container forget drivers that no longer exist
         state = State(str(Path(self.tmp.name) / 'state2.json'))
         bridge = entry.Bridge(self.container, state, live=False, version='9.9')
         bridge.tick(NOW)
-        self.assertEqual(self.reports(), [])
+        bridge.tick(NOW + timedelta(minutes=1))
+        self.assertEqual([r['drivers'] for r in self.reports()], [{}])
+        bridge.tick(NOW + timedelta(minutes=60))
+        self.assertEqual(len(self.reports()), 2)
+
+    def test_removing_the_last_driver_reports_an_empty_catalogue(self):
+        self.tick(0)
+        (self.dir / 'my_bat.py').unlink()
+        self.tick(1)
+        self.assertEqual(self.reports()[-1]['drivers'], {})
+        self.assertEqual(len(self.reports()), 2)
 
 
 if __name__ == '__main__':
