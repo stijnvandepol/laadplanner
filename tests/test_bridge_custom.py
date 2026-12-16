@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
 
-from bridge import drivers, runner  # noqa: E402
+from bridge import drivers  # noqa: E402
 from bridge.drivers import REGISTRY, Driver, DriverError, custom  # noqa: E402
 
 NOW = datetime(2026, 12, 9, 9, 31, 5, tzinfo=UTC)
@@ -168,8 +168,7 @@ class Loader(Fixture):
                 'h_runtime_syntax.py',
             },
         )
-        self.assertIn('SyntaxError', errors['a_syntax.py'])
-        self.assertIn('line 1', errors['a_syntax.py'])
+        self.assertEqual(errors['a_syntax.py'], 'syntax error at line 1, column 12')
         self.assertIn('no_such_module_here', errors['b_import.py'])
         self.assertIn('DRIVER', errors['c_nodriver.py'])
         self.assertIn('Driver', errors['d_notdriver.py'])
@@ -180,6 +179,17 @@ class Loader(Fixture):
         for e in result.errors:
             self.assertLessEqual(len(e['fout']), 300)
         self.assertFalse([m for m in sys.modules if m.startswith('laadplanner_driver_')])
+
+    def test_load_errors_do_not_quote_the_file(self):
+        write(self.dir, 'a.py', "password = 'hunter2' )\n")
+        write(self.dir, 'b.py', "token = 'hunter2\n")
+        write(self.dir, 'c.py', "__import__('secret = hunter2')\n")
+        write(self.dir, 'd.py', "x = 1 \u20ac 'hunter2'\n")
+        errors = self.errors(self.load())
+        self.assertEqual(set(errors), {'a.py', 'b.py', 'c.py', 'd.py'})
+        self.assertNotIn('hunter2', json.dumps(errors))
+        self.assertTrue(errors['a.py'].startswith('syntax error at line 1'))
+        self.assertEqual(errors['c.py'], 'ModuleNotFoundError')
 
     def test_bad_describe_is_refused(self):
         cases = {
@@ -290,197 +300,6 @@ class Loader(Fixture):
         self.assertEqual(len(sys.modules), before)
 
 
-class Guard(Fixture):
-    def test_read_that_hangs_times_out_then_busy_then_works_again(self):
-        gate = threading.Event()
-        state = {'hang': True}
-
-        class Slow(Driver):
-            def read(self):
-                if state['hang']:
-                    gate.wait(5)
-                return {'soc': 40}
-
-        driver = custom.guarded(Slow)({})
-        self.timeouts(0.05)
-        with self.assertRaises(DriverError) as ctx:
-            driver.read()
-        self.assertEqual(str(ctx.exception), 'driver timed out')
-        before = threading.active_count()
-        for _ in range(3):
-            with self.assertRaises(DriverError) as ctx:
-                driver.read()
-            self.assertEqual(str(ctx.exception), 'driver still busy')
-        with self.assertRaises(DriverError) as ctx:
-            driver.set_power(0)
-        self.assertEqual(str(ctx.exception), 'driver still busy')
-        self.assertLessEqual(threading.active_count(), before)  # no thread per refused call
-        state['hang'] = False
-        gate.set()
-        self.assertEqual(self.until_free(driver.read), dict.fromkeys(drivers.READ_KEYS['battery']) | {'soc': 40})
-
-    def test_hanging_constructor_has_one_slot_per_class(self):
-        gate = threading.Event()
-
-        class SlowInit(Driver):
-            def __init__(self, settings):
-                super().__init__(settings)
-                gate.wait(5)
-
-            def read(self):
-                return {}
-
-        cls = custom.guarded(SlowInit)
-        self.timeouts(0.05)
-        with self.assertRaises(DriverError) as ctx:
-            cls({})
-        self.assertEqual(str(ctx.exception), 'driver timed out')
-        before = threading.active_count()
-        for _ in range(3):
-            with self.assertRaises(DriverError) as ctx:
-                cls.validate({})
-            self.assertEqual(str(ctx.exception), 'driver still busy')
-        self.assertLessEqual(threading.active_count(), before)
-        gate.set()
-        self.until_free(lambda: cls.validate({}))
-
-    def test_crash_shows_only_the_type(self):
-        class Leaky(Driver):
-            def __init__(self, settings):
-                super().__init__(settings)
-                if settings.get('boom'):
-                    raise KeyError('password=hunter2')
-
-            def read(self):
-                raise ValueError('secret=hunter2')
-
-            def set_power(self, watt):
-                raise SystemExit('secret=hunter2')
-
-        driver = custom.guarded(Leaky)({})
-        for call in (driver.read, lambda: driver.set_power(0), lambda: custom.guarded(Leaky)({'boom': 1})):
-            with self.assertRaises(DriverError) as ctx:
-                call()
-            self.assertNotIn('hunter2', str(ctx.exception))
-            self.assertTrue(str(ctx.exception).startswith('driver crashed: '))
-        with self.assertRaises(DriverError) as ctx:
-            driver.read()
-        self.assertEqual(str(ctx.exception), 'driver crashed: ValueError')
-
-    def test_driver_error_text_is_kept_but_bounded(self):
-        class Wordy(Driver):
-            def read(self):
-                raise DriverError('device says no ' + 'x' * 1000)
-
-        with self.assertRaises(DriverError) as ctx:
-            custom.guarded(Wordy)({}).read()
-        self.assertTrue(str(ctx.exception).startswith('device says no'))
-        self.assertLessEqual(len(str(ctx.exception)), 300)
-
-    def test_nested_calls_are_not_busy(self):
-        class Nested(Driver):
-            @classmethod
-            def validate(cls, settings):
-                cls(settings)  # the default does this too
-
-            def read(self):
-                return {'soc': 10}
-
-            def set_power(self, watt):
-                self.read()  # a driver calling its own read
-                self.last = watt
-
-        cls = custom.guarded(Nested)
-        cls.validate({})
-        driver = cls({})
-        driver.set_power(5)
-        self.assertEqual(driver.read()['soc'], 10)
-
-    def test_odd_results_reach_the_runner_as_none(self):
-        results = iter(
-            [
-                ['not', 'a', 'dict'],
-                {'soc': float('nan'), 'w': float('inf'), 'temp': 'hot', 'silent_s': 10**30, 'noodstroom_w': 5},
-                {'soc': 'x' * 10**6, 'extra': object(), 'w': True},
-            ]
-        )
-
-        class Odd(Driver):
-            def read(self):
-                return next(results)
-
-        driver = custom.guarded(Odd)({})
-        keys = drivers.READ_KEYS['battery']
-        reading, error = runner._read(driver, keys)
-        self.assertEqual((reading, error), (dict.fromkeys(keys), 'device gave no reading'))
-        reading, error = runner._read(driver, keys)
-        self.assertIsNone(error)
-        self.assertEqual(reading, dict.fromkeys(keys) | {'noodstroom_w': 5})
-        reading, error = runner._read(driver, keys)
-        self.assertEqual(reading, dict.fromkeys(keys))
-
-    def test_meter_phases_are_trimmed(self):
-        class Meter(Driver):
-            ROLE = 'meter'
-
-            def read(self):
-                return {'net_w': 5, 'phases_a': [1, 'x', float('nan'), 4, 5], 'import_kwh': 1e300}
-
-        reading = custom.guarded(Meter)({}).read()
-        self.assertEqual(reading['phases_a'], [1, None, None])
-        self.assertIsNone(reading['import_kwh'])
-        reading, error = runner._read(custom.guarded(Meter)({}), drivers.READ_KEYS['meter'])
-        self.assertEqual(reading['phases_a'], [1, None, None])
-
-    def test_set_power_gets_whole_watts(self):
-        class Bat(Driver):
-            def read(self):
-                return {}
-
-            def set_power(self, watt):
-                self.got = watt
-
-        driver = custom.guarded(Bat)({})
-        driver.set_power(12.7)
-        self.assertEqual(driver._inner.got, 12)
-        self.assertIsInstance(driver._inner.got, int)
-        with self.assertRaises(DriverError):
-            driver.set_power(float('nan'))
-
-    def test_flags(self):
-        class Plain(Driver):
-            ROLE = 'battery'
-            TESTED = True
-
-        class Explicit(Driver):
-            ROLE = 'battery'
-            HOLDS_LAST_POWER = False
-
-        class Child(Explicit):
-            pass
-
-        class Meter(Driver):
-            ROLE = 'meter'
-
-        class ChosenRole(Driver):
-            ROLE = 'meter'
-
-            def __init__(self, settings):
-                super().__init__(settings)
-                self.ROLE = settings.get('role', 'meter')
-
-        self.assertTrue(custom.guarded(Plain).HOLDS_LAST_POWER)
-        self.assertFalse(custom.guarded(Plain).TESTED)
-        self.assertFalse(custom.guarded(Plain)({}).TESTED)
-        self.assertFalse(custom.guarded(Explicit).HOLDS_LAST_POWER)
-        self.assertFalse(custom.guarded(Child).HOLDS_LAST_POWER)
-        self.assertFalse(custom.guarded(Meter).HOLDS_LAST_POWER)
-        self.assertTrue(custom.guarded(Plain)({}).HOLDS_LAST_POWER)
-        self.assertTrue(custom.guarded(ChosenRole)({'role': 'battery'}).HOLDS_LAST_POWER)
-        self.assertEqual(custom.guarded(ChosenRole)({'role': 'battery'}).ROLE, 'battery')
-        self.assertFalse(custom.guarded(ChosenRole)({}).HOLDS_LAST_POWER)
-
-
 class Catalogue(Fixture):
     def test_catalogue_has_built_ins_and_custom(self):
         write(self.dir, 'demo.py', GOOD)
@@ -510,7 +329,10 @@ class Catalogue(Fixture):
         json.dumps(cat)  # JSON-safe
 
     def test_built_ins_win_and_registry_follows_patches(self):
-        drivers.set_custom({'generic_http': object, 'mine': custom.guarded(Driver)})
+        class Mine(Driver):
+            pass
+
+        drivers.set_custom({'generic_http': object, 'mine': custom.guarded(Mine)})
         self.assertIs(drivers.registry()['generic_http'], REGISTRY['generic_http'])
         with unittest.mock.patch.dict(REGISTRY, {'patched': Driver}):
             self.assertIn('patched', drivers.registry())

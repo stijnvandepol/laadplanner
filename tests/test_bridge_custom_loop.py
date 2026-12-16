@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
 
 from bridge import __main__ as entry  # noqa: E402
 from bridge import check, drivers, runner  # noqa: E402
-from bridge.drivers import REGISTRY, DriverError  # noqa: E402
+from bridge.drivers import REGISTRY, DriverError, custom  # noqa: E402
 from bridge.state import State  # noqa: E402
 from test_bridge_custom import BATTERY, GOOD, NOW, Fixture, write  # noqa: E402
 
@@ -35,12 +35,22 @@ class FakeContainer:
         return self.routes.get(path)
 
 
-def bridge_config(driver):
+def bridge_config():
+    accus = [
+        {'naam': 'accu-1', 'driver': 'my_bat', 'settings': {}},
+        {'naam': 'accu-2', 'driver': 'other_bat', 'settings': {}},
+    ]
     return {
-        'config': {'meter': None, 'zon': [], 'accus': [{'naam': 'accu-1', 'driver': driver, 'settings': {}}]},
-        'min': {'accu-1': 10},
-        'max_w': {'accu-1': 800},
+        'config': {'meter': None, 'zon': [], 'accus': accus},
+        'min': {'accu-1': 10, 'accu-2': 10},
+        'max_w': {'accu-1': 800, 'accu-2': 800},
     }
+
+
+def battery_file(soc=50):
+    """A battery driver that records its power commands on its class (``WRAPS.calls`` of the guarded class)."""
+    text = BATTERY.replace('self.last = watt', 'type(self).calls.append(watt)').replace("'soc': 50", f"'soc': {soc}")
+    return text.replace("ROLE = 'battery'", "ROLE = 'battery'\n    calls = []")
 
 
 class Rescan(Fixture):
@@ -49,72 +59,107 @@ class Rescan(Fixture):
         handler = logging.NullHandler()  # keeps the expected warnings of these cycles off stderr
         logging.getLogger('bridge').addHandler(handler)
         self.addCleanup(logging.getLogger('bridge').removeHandler, handler)
+        self.mine = write(self.dir, 'my_bat.py', battery_file())
+        self.other = write(self.dir, 'other_bat.py', battery_file(soc=60))
 
-    def bridge(self, built):
+    def bridge(self, live=False):
         state = State(str(Path(self.tmp.name) / 'state.json'))
+        self.fake = FakeContainer({'/api/v1/bridge': bridge_config(), '/api/v1/status': {'opdrachten': None}})
+        bridge = entry.Bridge(self.fake, state, live=live, version='9.9', drivers_dir=self.dir)
+        bridge.tick(NOW)  # a step: the fallback (the fake container gives no valid answer) commands both batteries
+        return bridge
 
-        def make_drivers(config):
-            built.append(runner.build_drivers(config))
-            return built[-1]
+    def device(self, bridge, name):
+        return bridge.drivers['accus'][name]
 
-        fake = FakeContainer({'/api/v1/bridge': bridge_config('my_bat'), '/api/v1/status': {'opdrachten': None}})
-        return entry.Bridge(fake, state, live=False, version='9.9', make_drivers=make_drivers, drivers_dir=self.dir)
+    def calls(self, bridge, name):
+        calls = self.device(bridge, name).WRAPS.calls
+        calls.clear()
+        return calls
 
-    def test_rescan_on_change_rebuilds_and_a_removed_driver_breaks_only_that_device(self):
-        write(self.dir, 'my_bat.py', BATTERY)
-        built = []
-        bridge = self.bridge(built)
-        with self.assertLogs('bridge', 'INFO'):
-            bridge.tick(NOW)
-        self.assertIn('my_bat', drivers.registry())
-        self.assertEqual(built[-1]['accus']['accu-1'].read()['soc'], 50)
-        count = len(built)
-        bridge.tick(NOW + timedelta(minutes=1))  # nothing changed: no reload, no rebuild
-        self.assertEqual(len(built), count)
-        (self.dir / 'my_bat.py').unlink()
+    def bump(self, path, text=None):
+        """Write (or only touch) a file and move its mtime forward, so the change is seen on any file system."""
+        if text is not None:
+            path.write_text(text, encoding='utf-8')
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+
+    def tick_paths(self, bridge, minutes):
+        before = len(self.fake.posts)
+        bridge.tick(NOW + timedelta(minutes=minutes))
+        return [p for p, _ in self.fake.posts[before:]]
+
+    def test_removed_driver_breaks_only_its_device_and_a_broken_file_is_logged_once(self):
+        bridge = self.bridge()
+        self.assertEqual(self.device(bridge, 'accu-1').read()['soc'], 50)
+        one, two = self.device(bridge, 'accu-1'), self.device(bridge, 'accu-2')
+        bridge.tick(NOW + timedelta(minutes=1))  # nothing changed
+        self.assertIs(self.device(bridge, 'accu-1'), one)
+        self.mine.unlink()
         write(self.dir, 'broken.py', 'def x(:\n')
         with self.assertLogs('bridge', 'WARNING') as logs:
             bridge.tick(NOW + timedelta(minutes=2))
         self.assertTrue(any('broken.py' in line for line in logs.output))
-        self.assertEqual(len(built), count + 1)
         with self.assertRaises(DriverError) as ctx:
-            built[-1]['accus']['accu-1'].read()
+            self.device(bridge, 'accu-1').read()
         self.assertEqual(str(ctx.exception), 'unknown driver: my_bat')
-        with self.assertNoLogs('bridge', 'WARNING'):  # the same broken file is not reloaded or logged again
+        self.assertIs(self.device(bridge, 'accu-2'), two)  # the other device is not rebuilt
+        self.bump(self.other, self.other.read_text() + '\n# edited\n')
+        with self.assertNoLogs('bridge', 'WARNING'):  # a reload for another file does not log the same error again
             bridge.tick(NOW + timedelta(minutes=3))
-        self.assertEqual(len(built), count + 1)
+        self.assertIsNot(self.device(bridge, 'accu-2'), two)
 
-    def test_edited_file_with_the_same_name_rebuilds(self):
-        path = write(self.dir, 'my_bat.py', BATTERY)
-        built = []
-        bridge = self.bridge(built)
-        bridge.tick(NOW)
-        count = len(built)
-        path.write_text(BATTERY.replace("'soc': 50", "'soc': 70"), encoding='utf-8')
-        stat = path.stat()
-        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    def test_edited_file_rebuilds_only_its_device(self):
+        bridge = self.bridge()
+        two = self.device(bridge, 'accu-2')
+        self.bump(self.mine, battery_file(soc=70))
         bridge.tick(NOW + timedelta(minutes=1))
-        self.assertEqual(len(built), count + 1)
-        self.assertEqual(built[-1]['accus']['accu-1'].read()['soc'], 70)
+        self.assertEqual(self.device(bridge, 'accu-1').read()['soc'], 70)
+        self.assertIs(self.device(bridge, 'accu-2'), two)
 
-    def test_live_battery_on_a_removed_custom_driver_is_held_through_the_old_driver(self):
-        text = BATTERY.replace('self.last = watt', 'type(self).calls.append(watt)')
-        write(self.dir, 'my_bat.py', text.replace("ROLE = 'battery'", "ROLE = 'battery'\n    calls = []"))
-        built = []
-        bridge = self.bridge(built)
-        bridge.live = True
-        bridge.tick(NOW)  # live step (container answer invalid: fallback AUTO commands the battery)
-        old = built[-1]['accus']['accu-1']
-        calls = old.WRAPS.calls = []
-        self.assertIn('accu-1', bridge.state.previous)
-        (self.dir / 'my_bat.py').unlink()
-        bridge.tick(NOW + timedelta(minutes=1))  # status minute: only the hold touches the battery
-        self.assertEqual(calls, [0])
-        self.assertIsInstance(built[-1]['accus']['accu-1'], runner._Broken)
+    def test_touch_or_unrelated_edit_changes_nothing(self):
+        bridge = self.bridge(live=True)
+        one, two = self.device(bridge, 'accu-1'), self.device(bridge, 'accu-2')
+        calls = self.calls(bridge, 'accu-1'), self.calls(bridge, 'accu-2')
+        self.bump(self.mine)  # only touched: not even loaded again
+        with unittest.mock.patch.object(custom, 'load', wraps=custom.load) as load:
+            self.assertEqual(self.tick_paths(bridge, 1), ['/api/v1/status'])
+        load.assert_not_called()
+        self.bump(self.mine, self.mine.read_text())  # an editor save without a change
+        unrelated = write(self.dir, 'unrelated.py', BATTERY)
+        self.bump(unrelated, BATTERY + '\n# edited\n')
+        self.assertEqual(self.tick_paths(bridge, 2), ['/api/v1/status'])  # no extra step
+        self.assertIn('unrelated', drivers.registry())
+        self.assertIs(self.device(bridge, 'accu-1'), one)
+        self.assertIs(self.device(bridge, 'accu-2'), two)
+        self.assertEqual(calls, ([], []))  # no hold
+
+    def test_live_battery_on_a_removed_driver_is_held_then_commanded_again_in_the_same_tick(self):
+        bridge = self.bridge(live=True)
+        self.assertEqual(set(bridge.state.previous), {'accu-1', 'accu-2'})
+        old = self.calls(bridge, 'accu-1')
+        two = self.calls(bridge, 'accu-2')
+        self.mine.unlink()
+        paths = self.tick_paths(bridge, 1)  # a status minute, but the hold makes it a step
+        self.assertEqual(old, [0])  # held through the old driver
+        self.assertIsInstance(self.device(bridge, 'accu-1'), runner._Broken)
+        self.assertEqual(paths, ['/api/v1/stap'])
+        self.assertEqual(len(two), 1)  # the other battery is commanded by that step, never held on its own
+
+    def test_scan_time_budget(self):
+        self.timeouts(0.05)
+        stop = (self.dir / 'STOP').as_posix()
+        write(self.dir, 'a_hang.py', f'import os, time\nwhile not os.path.exists({stop!r}):\n    time.sleep(0.005)\n')
+        with unittest.mock.patch.object(custom, 'SCAN_BUDGET_S', 0.05):
+            result = custom.load(self.dir)
+        errors = {e['bestand']: e['fout'] for e in result.errors}
+        self.assertIn('timed out', errors['a_hang.py'])
+        self.assertEqual(errors['my_bat.py'], custom.BUDGET_USED)
+        self.assertEqual(errors['other_bat.py'], custom.BUDGET_USED)
 
     def test_without_a_folder_nothing_is_loaded(self):
         state = State(str(Path(self.tmp.name) / 'state.json'))
-        fake = FakeContainer({'/api/v1/bridge': bridge_config('my_bat'), '/api/v1/status': {'opdrachten': None}})
+        fake = FakeContainer({'/api/v1/bridge': bridge_config(), '/api/v1/status': {'opdrachten': None}})
         bridge = entry.Bridge(fake, state, live=False, version='9.9')
         bridge.tick(NOW)
         self.assertEqual(set(drivers.registry()), set(REGISTRY))
@@ -172,7 +217,7 @@ class Cli(Fixture):
         bad = write(self.dir, 'bad.py', 'def x(:\n')
         code, text = self.run_check(str(bad))
         self.assertEqual(code, 1)
-        self.assertIn('SyntaxError', text)
+        self.assertIn('syntax error at line 1', text)
         good = write(self.dir, 'demo.py', GOOD)
         code, text = self.run_check(str(good))  # no host: the constructor refuses
         self.assertEqual(code, 1)
@@ -190,6 +235,10 @@ class Cli(Fixture):
         self.assertEqual(self.run_check()[0], 1)
         self.assertEqual(self.run_check(str(self.dir / 'missing.py'))[0], 1)
         self.assertEqual(self.run_check(str(good), 'novalue')[0], 1)
+        for bad in ('nan', 'inf', '-inf', 'x'):
+            code, text = self.run_check(str(good), 'host=h', f'offset={bad}')
+            self.assertEqual(code, 1)
+            self.assertIn('offset must be a number', text)
         skipped = write(self.dir, '_hidden.py', GOOD)
         code, text = self.run_check(str(skipped), 'host=x')
         self.assertEqual(code, 1)

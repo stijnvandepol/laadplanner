@@ -67,11 +67,12 @@ class Bridge:
         self.make_drivers = make_drivers
         self.drivers_dir = drivers_dir
         self.load_errors: list[dict] = []
-        self._drivers_sig: tuple | None = None  # signature of the drivers folder at the last load
+        self._stat_sig: tuple | None = None  # names, mtimes and sizes in the drivers folder at the last look
+        self._drivers_sig: tuple | None = None  # names and content hashes at the last load
         self.drivers: dict | None = None
         self._built_for: str | None = None
         self._built_config: dict | None = None
-        self._built_sig: tuple | None = None
+        self._built_reg: dict = {}  # driver name -> class the devices were built with
         self.last_step_quarter: str | None = None
         self._config_error: str | None = None
 
@@ -89,44 +90,85 @@ class Bridge:
         self.state.config = answer
 
     def scan_drivers(self) -> bool:
-        """Load the custom drivers again when the folder changed; True when they were (re)loaded."""
+        """Load the custom drivers again when the content of the folder changed (a touch or a save without a change
+        is no change); True when they were (re)loaded. A file whose content stayed the same keeps its driver class,
+        so only the devices of changed, removed or broken drivers are rebuilt (see _ensure_drivers)."""
         if not self.drivers_dir:
             return False
-        sig = custom.signature(self.drivers_dir)
+        stat = custom.signature(self.drivers_dir)
+        if stat == self._stat_sig:
+            return False
+        self._stat_sig = stat
+        sig = custom.content(self.drivers_dir)
         if sig == self._drivers_sig:
             return False
         result = custom.load(self.drivers_dir)
         drivers.set_custom(result.registry)
+        new_errors = [e for e in result.errors if e not in self.load_errors]
         self._drivers_sig, self.load_errors = sig, result.errors
-        if result.registry:
-            log.info('custom drivers loaded: %s', ', '.join(sorted(result.registry)))
-        for error in result.errors:
+        log.info('custom drivers loaded: %s', ', '.join(sorted(result.registry)) or 'none')
+        for error in new_errors:
             log.warning('custom driver %s not loaded: %s', error['bestand'], error['fout'])
         return True
 
+    def _changed_drivers(self, reg: dict) -> set:
+        return {n for n in set(self._built_reg) | set(reg) if self._built_reg.get(n) is not reg.get(n)}
+
+    def _rebuild_changed(self, changed: set, reg: dict, now: datetime) -> None:
+        """Rebuild only the devices whose driver changed, was removed or broke; a live battery among them that was
+        commanded gets a 0 W hold through its old driver and the same tick runs a step through the new one."""
+        old = self.drivers
+        new = {'meter': old.get('meter'), 'zon': dict(old.get('zon') or {}), 'accus': dict(old.get('accus') or {})}
+        devices = (self.state.config or {}).get('config') or {}
+        rebuilt = []
+        meter = devices.get('meter')
+        if isinstance(meter, dict) and meter.get('driver') in changed:
+            new['meter'] = runner._build(meter)
+            rebuilt.append('meter')
+        accus = []
+        for slot in ('zon', 'accus'):
+            for item in devices.get(slot) or []:
+                if isinstance(item, dict) and isinstance(item.get('naam'), str) and item.get('driver') in changed:
+                    new[slot][item['naam']] = runner._build(item)
+                    rebuilt.append(item['naam'])
+                    if slot == 'accus':
+                        accus.append(item['naam'])
+        self.drivers, self._built_reg = new, reg
+        if rebuilt:
+            log.info('devices rebuilt after a driver change: %s', ', '.join(rebuilt))
+        if self.live:
+            names = [n for n in accus if n in self.state.previous]
+            if runner.hold_batteries(old.get('accus') or {}, names, self.state, now, 'eigen driver gewijzigd'):
+                self.last_step_quarter = None  # command again through the new driver in this tick
+
     def _ensure_drivers(self, now: datetime) -> None:
-        key = json.dumps([self.state.config, self._drivers_sig], sort_keys=True)
+        key = json.dumps(self.state.config, sort_keys=True)
+        reg = drivers.registry()
         if self.drivers is not None and key == self._built_for:
+            changed_drivers = self._changed_drivers(reg)
+            if changed_drivers:
+                self._rebuild_changed(changed_drivers, reg, now)
             return
-        old_drivers, old_config, old_sig = self.drivers, self._built_config, self._built_sig
+        old_drivers, old_config, changed_drivers = self.drivers, self._built_config, self._changed_drivers(reg)
         self.drivers = self.make_drivers(self.state.config)
-        self._built_for, self._built_config, self._built_sig = key, self.state.config, self._drivers_sig
+        self._built_for, self._built_config, self._built_reg = key, self.state.config, reg
         log.info('devices (re)built from the configuration')
         if old_drivers is None or not self.live:
             return
-        # a battery that was commanded but is gone from the configuration (or now has other settings, or a custom
-        # driver that was reloaded or removed) is held at 0 W through its old driver, so it does not keep its last power
+        # a battery that was commanded but is gone from the configuration (or now has other settings, or a driver
+        # that changed, was removed or broke) is held at 0 W through its old driver, so it does not keep its last power
         before, after = _batteries(old_config), _batteries(self.state.config)
-        reloaded = old_sig != self._drivers_sig
         changed = [n for n in self.state.previous if n in before and before[n] != after.get(n)]
         reloads = [
             n
             for n in self.state.previous
-            if reloaded and n in before and n not in changed and before[n].get('driver') not in drivers.REGISTRY
+            if n in before and n not in changed and before[n].get('driver') in changed_drivers
         ]
         old_accus = old_drivers.get('accus') or {}
-        runner.hold_batteries(old_accus, changed, self.state, now, 'niet meer ingesteld')
-        runner.hold_batteries(old_accus, reloads, self.state, now, 'eigen driver opnieuw geladen')
+        held = runner.hold_batteries(old_accus, changed, self.state, now, 'niet meer ingesteld')
+        held += runner.hold_batteries(old_accus, reloads, self.state, now, 'eigen driver gewijzigd')
+        if held:
+            self.last_step_quarter = None  # command the remaining batteries again in this tick
         gone = [n for n in changed if n not in after]
         if gone:
             self.state.previous = {k: v for k, v in self.state.previous.items() if k not in gone}

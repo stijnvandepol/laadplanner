@@ -9,6 +9,7 @@ terminal history of the output).
 from __future__ import annotations
 
 import json
+import math
 import sys
 
 from bridge import runner
@@ -18,10 +19,14 @@ USAGE = 'usage: python -m bridge.check FILE [key=value ...]'
 
 
 def _number(text: str):
+    """An int, or a finite float; ValueError otherwise (no nan or inf)."""
     try:
         return int(text)
     except ValueError:
-        return float(text)
+        value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
