@@ -118,13 +118,15 @@ class Bridge:
         # driver that was reloaded or removed) is held at 0 W through its old driver, so it does not keep its last power
         before, after = _batteries(old_config), _batteries(self.state.config)
         reloaded = old_sig != self._drivers_sig
-        changed = [
+        changed = [n for n in self.state.previous if n in before and before[n] != after.get(n)]
+        reloads = [
             n
             for n in self.state.previous
-            if n in before
-            and (before[n] != after.get(n) or (reloaded and before[n].get('driver') not in drivers.REGISTRY))
+            if reloaded and n in before and n not in changed and before[n].get('driver') not in drivers.REGISTRY
         ]
-        runner.hold_batteries(old_drivers.get('accus') or {}, changed, self.state, now, 'niet meer ingesteld')
+        old_accus = old_drivers.get('accus') or {}
+        runner.hold_batteries(old_accus, changed, self.state, now, 'niet meer ingesteld')
+        runner.hold_batteries(old_accus, reloads, self.state, now, 'eigen driver opnieuw geladen')
         gone = [n for n in changed if n not in after]
         if gone:
             self.state.previous = {k: v for k, v in self.state.previous.items() if k not in gone}

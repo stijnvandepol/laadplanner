@@ -1,22 +1,25 @@
 """Custom drivers in the bridge loop and on the command line: the rescan of the drivers folder in the Bridge (rebuild
 on change, a removed driver breaks only its device, live 0 W hold through the old driver) and ``bridge.check``.
 
-Shares the fixture of test_bridge_custom (temp folder, short timeouts, stuck threads released at cleanup)."""
+Shares the fixture of test_bridge_custom (temp folder, patched timeouts, cleanup)."""
 
 import io
 import logging
 import os
+import sys
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 
-from bridge import __main__ as entry
-from bridge import check, drivers, runner
-from bridge.drivers import REGISTRY, DriverError
-from bridge.state import State
-from test_bridge_custom import BATTERY, GOOD, NOW, Fixture, write
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
+
+from bridge import __main__ as entry  # noqa: E402
+from bridge import check, drivers, runner  # noqa: E402
+from bridge.drivers import REGISTRY, DriverError  # noqa: E402
+from bridge.state import State  # noqa: E402
+from test_bridge_custom import BATTERY, GOOD, NOW, Fixture, write  # noqa: E402
 
 
 class FakeContainer:
@@ -187,6 +190,10 @@ class Cli(Fixture):
         self.assertEqual(self.run_check()[0], 1)
         self.assertEqual(self.run_check(str(self.dir / 'missing.py'))[0], 1)
         self.assertEqual(self.run_check(str(good), 'novalue')[0], 1)
+        skipped = write(self.dir, '_hidden.py', GOOD)
+        code, text = self.run_check(str(skipped), 'host=x')
+        self.assertEqual(code, 1)
+        self.assertIn('skips this file', text)
 
     def test_never_calls_set_power(self):
         path = write(

@@ -202,6 +202,8 @@ def guarded(cls: type[Driver], fields: list[dict] | None = None) -> type[Driver]
             if own not in ROLES:
                 raise LoadError(f'ROLE must be one of {", ".join(ROLES)}')
             self.ROLE = own
+            if holds is None:  # a role chosen by the settings (as generic_http) decides the safe default too
+                self.HOLDS_LAST_POWER = own == 'battery'
 
         @classmethod
         def describe(klass) -> list[dict]:
@@ -266,8 +268,6 @@ def _load_text(e: BaseException) -> str:
     """A readable load error without text from the driver (no message of an arbitrary exception)."""
     if isinstance(e, LoadError):
         return str(e)
-    if isinstance(e, SyntaxError):
-        return f'{type(e).__name__} on line {e.lineno}: {str(e.msg)[:100]}'
     if isinstance(e, ImportError):
         return f'{type(e).__name__}: module {str(e.name or "?")[:80]!r} cannot be imported'
     return f'{type(e).__name__} while loading the file'
@@ -275,7 +275,10 @@ def _load_text(e: BaseException) -> str:
 
 def _run_module(data: bytes, real: Path, stem: str, modname: str):
     """Execute the file and check what it defines; returns (name, class, fields)."""
-    code = compile(data, str(real), 'exec', dont_inherit=True)
+    try:
+        code = compile(data, str(real), 'exec', dont_inherit=True)
+    except SyntaxError as e:  # the parser's own words about the file, never text from running code
+        raise LoadError(f'{type(e).__name__} on line {e.lineno}: {str(e.msg)[:100]}') from None
     module = types.ModuleType(modname)
     module.__file__ = str(real)
     sys.modules[modname] = module  # only while it runs (dataclasses and the like look it up)
@@ -347,6 +350,8 @@ def load_file(path) -> tuple[str, type[Driver]]:
     path = Path(path)
     if not path.exists():
         raise LoadError('file not found')
+    if not _wanted(path.name):
+        raise LoadError('the bridge skips this file: a driver file ends in .py and does not start with _ or .')
     loaded = _load_one(path, path.parent.resolve())
     if loaded is None:
         raise LoadError('not a file')

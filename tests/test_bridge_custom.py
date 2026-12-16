@@ -1,7 +1,7 @@
 """Custom drivers in the bridge: the loader (folder rules, errors as data), the guard (time limit, crash text, busy
 state), the merged registry and catalogue, the rescan in the Bridge loop and the ``bridge.check`` CLI.
 
-Temp folders only, timeouts patched to tens of milliseconds, stuck threads released at the end of each test."""
+Temp folders only; timeouts patched to tens of milliseconds where a timeout is tested; stuck threads end at cleanup."""
 
 import json
 import os
@@ -83,23 +83,32 @@ class Fixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name) / 'drivers'
         self.dir.mkdir()
-        self.release = threading.Event()  # stuck driver threads wait on this; set at cleanup
-        patches = [
-            unittest.mock.patch.object(custom, 'CALL_TIMEOUT_S', 0.05),
-            unittest.mock.patch.object(custom, 'LOAD_TIMEOUT_S', 0.05),
-        ]
-        for p in patches:
-            p.start()
-            self.addCleanup(p.stop)
+        self.timeouts(5)  # generous: a call that works never waits for it; tests of a timeout set it short
         self.addCleanup(self._cleanup)
 
+    def timeouts(self, seconds):
+        for name in ('CALL_TIMEOUT_S', 'LOAD_TIMEOUT_S'):
+            patch = unittest.mock.patch.object(custom, name, seconds)
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def _cleanup(self):
-        self.release.set()
-        if self.dir.exists():
-            (self.dir / 'STOP').write_text('x')
+        (self.dir / 'STOP').write_text('x')  # ends a module-level hang (see the hang test)
+        for thread in list(custom._stuck.values()):
+            thread.join(2)
         drivers.set_custom({})
-        time.sleep(0.02)
         self.tmp.cleanup()
+
+    def until_free(self, call):
+        """The result of ``call`` once the driver is no longer busy (a released stuck thread ends)."""
+        for _ in range(200):
+            try:
+                return call()
+            except DriverError as e:
+                if str(e) != 'driver still busy':
+                    raise
+            time.sleep(0.01)
+        self.fail('driver stayed busy')
 
     def load(self):
         return custom.load(self.dir)
@@ -137,6 +146,7 @@ class Loader(Fixture):
         write(self.dir, 'd_notdriver.py', 'class X:\n    pass\nDRIVER = X\n')
         write(self.dir, 'e_instance.py', 'from bridge.drivers import Driver\nDRIVER = Driver({})\n')
         write(self.dir, 'f_crash.py', "raise RuntimeError('secret=hunter2')\n")
+        write(self.dir, 'h_runtime_syntax.py', "raise SyntaxError('secret=hunter2')\n")
         write(
             self.dir,
             'g_badrole.py',
@@ -155,6 +165,7 @@ class Loader(Fixture):
                 'e_instance.py',
                 'f_crash.py',
                 'g_badrole.py',
+                'h_runtime_syntax.py',
             },
         )
         self.assertIn('SyntaxError', errors['a_syntax.py'])
@@ -261,13 +272,14 @@ class Loader(Fixture):
         stop = (self.dir / 'STOP').as_posix()
         write(self.dir, 'hang.py', f'import os, time\nwhile not os.path.exists({stop!r}):\n    time.sleep(0.005)\n')
         write(self.dir, 'ok.py', BATTERY)
+        self.timeouts(0.05)
         result = self.load()
         self.assertEqual(list(result.registry), ['ok'])
         self.assertIn('timed out', self.errors(result)['hang.py'])
         before = threading.active_count()
         again = self.load()  # a rescan does not start a second thread for the stuck file
         self.assertIn('hang.py', self.errors(again))
-        self.assertEqual(threading.active_count(), before)
+        self.assertLessEqual(threading.active_count(), before)
         self.assertFalse([m for m in sys.modules if m.startswith('laadplanner_driver_')])
 
     def test_repeated_load_does_not_grow_sys_modules(self):
@@ -290,6 +302,7 @@ class Guard(Fixture):
                 return {'soc': 40}
 
         driver = custom.guarded(Slow)({})
+        self.timeouts(0.05)
         with self.assertRaises(DriverError) as ctx:
             driver.read()
         self.assertEqual(str(ctx.exception), 'driver timed out')
@@ -301,11 +314,10 @@ class Guard(Fixture):
         with self.assertRaises(DriverError) as ctx:
             driver.set_power(0)
         self.assertEqual(str(ctx.exception), 'driver still busy')
-        self.assertEqual(threading.active_count(), before)  # no thread per refused call
+        self.assertLessEqual(threading.active_count(), before)  # no thread per refused call
         state['hang'] = False
         gate.set()
-        time.sleep(0.03)
-        self.assertEqual(driver.read(), dict.fromkeys(drivers.READ_KEYS['battery']) | {'soc': 40})
+        self.assertEqual(self.until_free(driver.read), dict.fromkeys(drivers.READ_KEYS['battery']) | {'soc': 40})
 
     def test_hanging_constructor_has_one_slot_per_class(self):
         gate = threading.Event()
@@ -319,6 +331,7 @@ class Guard(Fixture):
                 return {}
 
         cls = custom.guarded(SlowInit)
+        self.timeouts(0.05)
         with self.assertRaises(DriverError) as ctx:
             cls({})
         self.assertEqual(str(ctx.exception), 'driver timed out')
@@ -327,10 +340,9 @@ class Guard(Fixture):
             with self.assertRaises(DriverError) as ctx:
                 cls.validate({})
             self.assertEqual(str(ctx.exception), 'driver still busy')
-        self.assertEqual(threading.active_count(), before)
+        self.assertLessEqual(threading.active_count(), before)
         gate.set()
-        time.sleep(0.03)
-        cls.validate({})
+        self.until_free(lambda: cls.validate({}))
 
     def test_crash_shows_only_the_type(self):
         class Leaky(Driver):
@@ -450,6 +462,13 @@ class Guard(Fixture):
         class Meter(Driver):
             ROLE = 'meter'
 
+        class ChosenRole(Driver):
+            ROLE = 'meter'
+
+            def __init__(self, settings):
+                super().__init__(settings)
+                self.ROLE = settings.get('role', 'meter')
+
         self.assertTrue(custom.guarded(Plain).HOLDS_LAST_POWER)
         self.assertFalse(custom.guarded(Plain).TESTED)
         self.assertFalse(custom.guarded(Plain)({}).TESTED)
@@ -457,6 +476,9 @@ class Guard(Fixture):
         self.assertFalse(custom.guarded(Child).HOLDS_LAST_POWER)
         self.assertFalse(custom.guarded(Meter).HOLDS_LAST_POWER)
         self.assertTrue(custom.guarded(Plain)({}).HOLDS_LAST_POWER)
+        self.assertTrue(custom.guarded(ChosenRole)({'role': 'battery'}).HOLDS_LAST_POWER)
+        self.assertEqual(custom.guarded(ChosenRole)({'role': 'battery'}).ROLE, 'battery')
+        self.assertFalse(custom.guarded(ChosenRole)({}).HOLDS_LAST_POWER)
 
 
 class Catalogue(Fixture):
