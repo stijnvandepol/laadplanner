@@ -7,6 +7,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
+import bridgeconf
 import conf
 import discovery
 from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
@@ -306,11 +307,13 @@ def controles(feiten):
     uit.append({'id': 'wachtwoord', 'staat': 'ok' if feiten['wachtwoord'] else 'waarschuwing'})
     uit.append({'id': 'token', 'staat': 'ok' if feiten['token'] else 'fout'})
     minuten = feiten['ontvangst_min']
+    # a link that calls itself 'bridge ...' is the container-side bridge instead of the Homey script
+    link = {'link': 'bridge'} if str(feiten.get('koppeling') or '').startswith('bridge') else {}
     if minuten is None:
-        uit.append({'id': 'script', 'staat': 'fout'})
+        uit.append({'id': 'script', 'staat': 'fout'} | link)
     else:
         staat = 'fout' if minuten > feiten['oud_min'] else 'ok'
-        uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)})
+        uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)} | link)
     geen_sturing = 'wacht' if minuten is None else 'waarschuwing'
     if feiten['stuurt']:
         uit.append({'id': 'sturing', 'staat': 'ok'})
@@ -350,6 +353,9 @@ def api_status_lijst():
         status, _ = kv_lees(con, 'status')
         fout, _ = kv_lees(con, 'fout')
         laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        koppeling, _ = kv_lees(con, 'laatste_koppeling')
+        # only the link whose step was the last delivery counts; a later ingest means the old script is back
+        koppeling = koppeling['naam'] if isinstance(koppeling, dict) and koppeling.get('ontvangst') == laatste else None
         bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
         bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
         stuurt = sturing_staat(con)['stuurt']
@@ -361,7 +367,8 @@ def api_status_lijst():
             if leeftijd is not None and leeftijd <= conf.ONTVANGST_OUD_MIN:
                 accu_meting[b.name] = r['soc']
     feiten = {'versie': __version__, 'wachtwoord': bool(conf.WACHTWOORD), 'token': bool(conf.TOKEN),
-              'ontvangst_min': minuten_geleden(laatste), 'oud_min': conf.ONTVANGST_OUD_MIN, 'stuurt': stuurt,
+              'ontvangst_min': minuten_geleden(laatste), 'koppeling': koppeling, 'oud_min': conf.ONTVANGST_OUD_MIN,
+              'stuurt': stuurt,
               'bevestigd': bevestigd, 'status': status, 'accus': [b.name for b in cfg.batteries],
               'bronnen': bronnen or {}, 'fout': actuele_fout(fout, laatste), 'accu_meting': accu_meting}
     if isinstance(status, dict):
@@ -413,3 +420,47 @@ def homey_script(host=None):
     if n1 != 1 or n2 != 1:
         raise RuntimeError('Accu-Uitvoerder.js heeft de regels CONTAINER_URL en CONTAINER_TOKEN niet meer')
     return tekst.encode('utf-8')
+
+
+# ---------------------------------------------------------------------
+# Bridge: configuration stored here, fetched by the bridge with the token
+# ---------------------------------------------------------------------
+def _bridge_limits(con, config):
+    """Reserve and power limit per controlled battery: from the profile; the battery's own max_w only lowers it."""
+    batteries = [b for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
+    own = {a['naam']: a.get('max_w') for a in (config or {}).get('accus', [])}
+    minimum = {b.name: b.min_pct for b in batteries}
+    limit = {b.name: min(b.max_w, own[b.name]) if own.get(b.name) else b.max_w for b in batteries}
+    return minimum, limit
+
+
+def api_bridge():
+    """For the bridge (bearer token): the full configuration, passwords included."""
+    with db() as con:
+        config = kv_lees(con, 'bridge_config')[0] or None
+        minimum, limit = _bridge_limits(con, config)
+    return {'config': config, 'min': minimum, 'max_w': limit}
+
+
+def api_bridge_dashboard():
+    """For the dashboard: as api_bridge but with passwords masked, no token, plus what the form needs."""
+    with db() as con:
+        config = kv_lees(con, 'bridge_config')[0] or None
+        minimum, limit = _bridge_limits(con, config)
+    drivers = {n: {'rol': c.ROLE, 'verified': bool(c.TESTED), 'velden': c.describe()}
+               for n, c in bridgeconf.REGISTRY.items()}
+    return {'config': bridgeconf.settings_for_dashboard(config), 'min': minimum, 'max_w': limit,
+            'accus': list(minimum), 'drivers': drivers}
+
+
+def api_bridge_zet(p):
+    """From the dashboard: store the bridge configuration (a '***' keeps the stored password)."""
+    with db() as con:
+        names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
+        stored = kv_lees(con, 'bridge_config')[0]
+        try:
+            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names)
+        except bridgeconf.Invalid as e:
+            raise control.BadRequest(str(e)) from e
+        kv_zet(con, 'bridge_config', config)
+    return {'config': bridgeconf.settings_for_dashboard(config)}

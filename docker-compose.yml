@@ -26,3 +26,36 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+
+  # Optional: the bridge, for a setup without Homey. It reads the meter, the inverters and the batteries over the
+  # network and asks the container what to do. Set it up in the Start tab ("Zonder Homey"), then remove the
+  # comment marks and put BRIDGE_TOKEN in your .env. It starts in trial (BRIDGE_LIVE=0); every driver is still
+  # untested on real devices, see docs/bridge.md before you set BRIDGE_LIVE=1.
+  #
+  # Default network (also Docker Desktop on macOS and Windows): BRIDGE_URL=http://laadplanner:8080, the service name.
+  #        Type the IP addresses of your devices in the Start tab; UDP discovery does not cross Docker Desktop.
+  # Linux: you can use `network_mode: host` so UDP discovery and devices on the LAN work. Then
+  #        BRIDGE_URL=http://127.0.0.1:8095 (the published port of the laadplanner service).
+  #
+  # bridge:
+  #   image: ghcr.io/stijnvandepol/laadplanner:latest
+  #   container_name: laadplanner-bridge
+  #   restart: unless-stopped
+  #   init: true
+  #   working_dir: /app
+  #   command: ["python", "-m", "bridge"]
+  #   # network_mode: host     # Linux only, see above
+  #   environment:
+  #     BRIDGE_URL: ${BRIDGE_URL:-http://laadplanner:8080}   # default network: the other service by name
+  #     BRIDGE_TOKEN: ${BRIDGE_TOKEN:-}                      # the same as DASHBOARD_TOKEN
+  #     BRIDGE_LIVE: ${BRIDGE_LIVE:-0}                       # 0 = trial: read and report, command nothing
+  #     BRIDGE_STATE: /data/bridge-state.json
+  #     TZ: Europe/Amsterdam
+  #   volumes:
+  #     - ./data-bridge:/data
+  #   healthcheck:
+  #     disable: true         # the image's health check is for the dashboard, not for the bridge
+  #   read_only: true
+  #   tmpfs: [/tmp]
+  #   cap_drop: [ALL]
+  #   security_opt: [no-new-privileges:true]

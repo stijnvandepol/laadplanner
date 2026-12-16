@@ -266,6 +266,13 @@ const tests = {
     assert.deepStrictEqual(r.store.laadplan, { regels: [1] });
     assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'LADEN' });
   },
+  async 'status: an answer with sturen: false commands nothing'() {
+    const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)], sturen: false };
+    const r = await runLink({ devices: devices(), fetch: ok(changed), nowMs: NOW, args: ['status'], store: { laadplan_actie: { 'accu-1': 'AUTO' } } });
+    assert.deepStrictEqual(r.cards, []);
+    assert.deepStrictEqual(r.store, { laadplan_actie: { 'accu-1': 'AUTO' } });
+    assert.ok(r.summary.includes('PROEF') && r.summary.includes('niet sturen'));
+  },
   async 'status: container down does nothing, the quarter run handles the fallback'() {
     const r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, args: ['status'] });
     assert.deepStrictEqual(r.cards, []);

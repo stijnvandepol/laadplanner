@@ -221,7 +221,7 @@ if (mode === 'status') {
     return 'Status: container niet bereikbaar (' + e.message + '); het kwartier regelt de terugval';
   }
   if (!changed || !Array.isArray(changed.opdrachten)) return 'Status ' + now.toISOString().slice(11, 16) + ' UTC | geen wijziging';
-  answer = { opdrachten: changed.opdrachten, plan: null };
+  answer = { opdrachten: changed.opdrachten, plan: null, sturen: changed.sturen };   // sturen: false = trial, as in a step
   source = 'container, gewijzigde sturing';
 } else if (CONTAINER_URL) {
   try {

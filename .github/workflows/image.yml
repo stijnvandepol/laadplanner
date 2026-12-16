@@ -23,12 +23,13 @@ jobs:
         run: |
           pip install ruff==0.15.7
           ruff check app tests
-          ruff format --check app/planner tests
+          ruff format --check app/planner app/bridge tests
 
       - name: Tests
         run: |
           python -m unittest discover -s tests
           node tests/homey/test_uitvoerder.js
+          node tests/homey/run_cases.js
 
       - name: Syntaxcontrole dashboard
         run: node -e "for (const f of ['app/static/app.js','app/static/grafiek.js','app/static/start.js','app/static/i18n.js']) new Function(require('fs').readFileSync(f,'utf8'))"

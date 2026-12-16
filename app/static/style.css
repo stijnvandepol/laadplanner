@@ -175,3 +175,15 @@ a.knop { text-decoration: none; display: inline-block; }
 .controles { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .controle { display: flex; gap: 10px; align-items: flex-start; }
 .controle small { display: block; margin-top: 2px; }
+
+/* start: the "without Homey" step */
+.bridge-h { font-size: 14px; margin: 16px 0 4px; }
+.bridge-rij { margin: 8px 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.bridge-kop { font-weight: 600; }
+.bridge-rij select, .bridge-velden input {
+  font: inherit; color: var(--inkt); background: var(--kaart); border: 1px solid var(--rand); border-radius: 6px; padding: 5px 8px; max-width: 100%; min-width: 0;
+}
+.bridge-rij select { align-self: flex-start; }
+.bridge-ongetest { grid-column: 1 / -1; margin: 0; color: var(--waarschuwing); }
+.bridge-fout { color: var(--kritiek); margin: 4px 0; }
+.bridge-regels { background: var(--vlak); border: 1px solid var(--rand); border-radius: 6px; padding: 8px 10px; overflow-x: auto; user-select: all; }

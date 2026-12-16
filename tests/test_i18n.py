@@ -42,6 +42,15 @@ class Catalogues(unittest.TestCase):
         for prefix in DYNAMIC_PREFIXES:
             self.assertTrue(any(k.startswith(prefix) for k in known), prefix)
 
+    def test_bridge_lines_go_in_the_env_file_in_both_languages(self):
+        # docs/bridge.md and docker-compose.yml read BRIDGE_* from .env; the Start tab must say the same
+        for code in ('nl', 'en'):
+            text = catalogue(code)['start.bridge_regels']
+            self.assertIn('.env', text, code)
+            self.assertNotIn('docker-compose.yml (', text, code)
+        compose = (STATIC.parent.parent / 'docker-compose.yml').read_text(encoding='utf-8')
+        self.assertIn('BRIDGE_TOKEN: ${BRIDGE_TOKEN:-}', compose)
+
     def test_the_static_page_has_no_untranslated_text_left(self):
         html = (STATIC / 'index.html').read_text(encoding='utf-8')
         body = html.split('<body>')[1].split('<script')[0]

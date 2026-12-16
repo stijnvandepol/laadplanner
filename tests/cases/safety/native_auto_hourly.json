@@ -1,0 +1,45 @@
+{
+  "name": "native AUTO is repeated in the first quarter of the hour",
+  "input": {
+    "now_minute": 5,
+    "quarter": "2026-12-09T09:00",
+    "net_w": 800,
+    "phases_a": [
+      1,
+      1,
+      1
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 30,
+        "max_w": 2500,
+        "method": "native",
+        "soc": 50,
+        "w": 0,
+        "temp": 4,
+        "silent_s": 10,
+        "previous": "AUTO"
+      }
+    ],
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "AUTO",
+          "vermogen_w": 0
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "AUTO",
+        "kind": "native_auto",
+        "power_w": 0
+      }
+    ]
+  }
+}

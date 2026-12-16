@@ -22,13 +22,18 @@ Homey (script)                                       Container (this repo)
   safety rules have the last word                    shadow planner: own prices, weather, plan, comparison
 ```
 
+Without Homey, the **bridge** (a second process from the same image) takes the place of the script: it reads the
+meter, solar inverters and batteries over their local network APIs and asks the same container. See
+[`docs/bridge.md`](docs/bridge.md). Its drivers are **not tested on real hardware yet**.
+
 - **Plan**: dynamic programming over 72 hours; actions per quarter: `AUTO` (battery keeps the meter at zero),
   `VASTHOUDEN` (hold), `LADEN` (charge from the grid).
 - **Learns** charge efficiency from the battery counters, solar output from measured production, and consumption per
   hour for workdays and weekends.
 - **Safety**: charging is limited by the room left on the main fuse per phase, never below a battery's reserve,
   never when it is too cold, and everything falls back to `AUTO` when something is wrong.
-- **The container never talks to batteries or Homey itself.** Only Homey controls devices.
+- **The container never talks to batteries or Homey itself.** Only a link controls devices: the Homey script, or the
+  bridge.
 
 Reference setup: two Marstek Venus E 3.0 (5.12 kWh each) via the Homey app *Marstek Venus Connector*,
 a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
@@ -45,6 +50,9 @@ a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 | | Fixed tariff | One price per kWh and one for feed-in after net metering ends. |
 | Price forecast | EpexPredictor (NL) | Not used with a fixed tariff. |
 | Meter and solar | Any Homey device with `measure_power` | Phase currents are needed for the fuse check. |
+| Without Homey (bridge) | Marstek Venus over the local UDP API (`marstek_udp`) | **Not tested on a device**; the sign conventions are unverified. Trial first. See [`docs/bridge.md`](docs/bridge.md). |
+| | HomeWizard P1 meter, local API v1 (`homewizard_p1`) | **Not tested on a device.** |
+| | Any device with a JSON-over-HTTP API (`generic_http`) | **Not tested on a device.** Readings and commands by URL. Such a battery keeps its last power: the bridge sends a 0 W hold when it stops or is set to trial, but a crash or power loss cannot, so prefer a device with a timeout of its own. |
 | Smart home | Homey Pro with HomeyScript | A real Homey app was researched: [`docs/homey-app.md`](docs/homey-app.md). Protocol: [`docs/protocol-v1.md`](docs/protocol-v1.md). |
 
 A new battery is a driver of a few lines in [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js) (`read`, `auto`,
@@ -110,6 +118,17 @@ have a night price (`fixed_price_night`, 23:00 to 07:00 and the weekend by defau
 
 Not there: the time zone (the dashboard shows Dutch time), solar per roof face with its own direction, and supplier
 presets for markup and tax (you fill those in).
+
+## Choose your link
+
+| | Homey (main route) | Bridge (without Homey) |
+|---|---|---|
+| For | You have Homey Pro; tested daily on the reference setup | No Homey, or devices with a local API but no Homey app |
+| Runs as | The HomeyScript *Accu-Uitvoerder* | The `bridge` service in the compose file (`python -m bridge`) |
+| Set up in | Tab **Start**, steps for Homey (below) | Tab **Start**, step **Zonder Homey**, then [`docs/bridge.md`](docs/bridge.md) |
+| Drivers | Whatever Homey knows | `marstek_udp`, `homewizard_p1`, `generic_http`: all untested on real hardware |
+
+Use one link at a time. The bridge starts in trial (`BRIDGE_LIVE=0`) and commands nothing until you set `BRIDGE_LIVE=1`.
 
 ## Connect Homey
 
@@ -238,6 +257,11 @@ a battery on AUTO does not deliver while the house draws more than 400 W.
 polling interval of the Marstek app in Homey to 240 seconds helps, and restarting that app in Homey fixes a stuck
 UDP connection.
 
+**Do I need Homey?** No, but Homey is the tested route. Without it you run the bridge next to the container
+([`docs/bridge.md`](docs/bridge.md)); it talks to a Marstek Venus (local UDP API), a HomeWizard P1 meter or any device
+with a simple JSON API. Those drivers have not been run on real devices yet, so start in trial and report what you
+see in an issue.
+
 **Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
 network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
 Claude sends consumption and settings to Anthropic, and only if you set `CLAUDE_API_KEY`.
@@ -255,7 +279,9 @@ English). Some texts that the server makes itself, such as the names of settings
 
 - **Dashboard:** set `DASHBOARD_WACHTWOORD` and the browser asks for a password before it shows anything. Without
   it, everyone on your network can read the dashboard. `/health` always stays open (version and status only).
-- **Homey:** sending data and asking for commands needs `DASHBOARD_TOKEN`.
+- **Homey and the bridge:** sending data, asking for commands and (bridge) fetching the device settings need `DASHBOARD_TOKEN`.
+- **Bridge device settings:** URLs and bodies of the `generic_http` driver can hold secrets and are shown in the dashboard to
+  anyone with the password; see [`docs/bridge.md`](docs/bridge.md).
 - The password and token travel unencrypted over plain HTTP, which is fine inside your home network. Do not expose
   the port to the internet without HTTPS and an access layer in front (Cloudflare Access, a VPN).
 

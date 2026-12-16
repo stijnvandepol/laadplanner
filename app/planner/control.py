@@ -458,8 +458,11 @@ def status(
                 kv_write(con, 'control_pending', True)
         pending = bool(kv_read(con, 'control_pending')[0])
         stored = kv_read(con, 'last_measurement')[0]
+        steer = read_state(con, kv_read, now)['sturen']
+    # additive, as in the step answer: only when the dashboard decided whether the link may command
+    extra = {} if steer is None else {'sturen': steer}
     if not pending or not isinstance(stored, dict) or now - stored.get('t', 0) > STORED_MEASUREMENT_MAX_MS:
-        return {'opdrachten': None}
+        return {'opdrachten': None} | extra
     answer = replay_step(
         {
             'v': PROTOCOL_VERSION,
@@ -470,4 +473,8 @@ def status(
             'historie': None,
         }
     )
-    return {'opdrachten': answer['opdrachten'], 'override': answer['override'], 'strategie': answer['strategie']}
+    return {
+        'opdrachten': answer['opdrachten'],
+        'override': answer['override'],
+        'strategie': answer['strategie'],
+    } | extra

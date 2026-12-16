@@ -16,14 +16,15 @@ python -m unittest discover -s tests                 # all Python tests (standar
 python -m unittest discover -s tests -p test_control.py   # one test file
 python -m unittest discover -s tests -k timeutil     # tests matching a name
 node tests/homey/test_uitvoerder.js                  # the Homey link, run outside Homey with fake devices
+node tests/homey/run_cases.js                        # the safety cases shared with the bridge (tests/cases/safety)
 python tests/tools/compare_fixtures.py               # Python planner vs the JavaScript reference, per fixture
 ```
 
 `python -m unittest tests.test_x` does not work: the tests import `fixture_adapter` and `planner` through paths set up
 by `discover -s tests`. From inside `tests/`, `python -m unittest test_control` works.
 
-Lint (CI pins `ruff==0.15.7`): `ruff check app tests` and `ruff format app/planner tests`. Formatting applies to
-`app/planner` and `tests` only, not to `app/server.py`. CI also syntax-checks `app/static/*.js` and builds the Docker image.
+Lint (CI pins `ruff==0.15.7`): `ruff check app tests` and `ruff format app/planner app/bridge tests`. Formatting
+applies to `app/planner`, `app/bridge` and `tests` only, not to `app/server.py`. CI also syntax-checks `app/static/*.js` and builds the Docker image.
 
 Run the dashboard locally (needs internet for prices and weather unless `DASHBOARD_SCHADUW=0`):
 
@@ -39,13 +40,18 @@ INGEST_UIT=tests/fixtures/js_ingest node tests/tools/gen_fixtures.js homey/refer
 
 ## Architecture
 
-Two parts that only meet over HTTP:
+Two parts that only meet over HTTP, with two possible links to the devices:
 
 - **Container** (`app/`): the brain. `server.py` is a single `http.server` handler plus SQLite (no framework, standard
   library only) and serves the Dutch dashboard in `app/static/`. The logic lives in `app/planner/`.
 - **Homey link** (`homey/Accu-Uitvoerder.js`): a HomeyScript that measures, asks the container, checks the answer
   against the safety rules and executes. It runs outside this process and is tested with a harness
   (`tests/homey/harness.js`) that fakes devices, variables, flow cards and the clock.
+- **Bridge** (`app/bridge/`, `python -m bridge`, the optional `bridge` service in the compose file): the same job as the
+  Homey link without Homey. It reads the meter, solar and batteries through drivers (`app/bridge/drivers/`), asks
+  `/api/v1/stap` and `/api/v1/status`, checks the answer in `app/bridge/safety.py` and commands the batteries. It is
+  trial unless `BRIDGE_LIVE=1`; its config comes from `GET /api/v1/bridge` (`app/bridgeconf.py`, set in the Start tab).
+  Guide: `docs/bridge.md`. The safety rules exist in JavaScript and Python and are pinned by `tests/cases/safety/`.
 
 **Two modes**, selected by which Homey script is in the flow, never both at once:
 - *Watching*: the old script `homey/referentie/Laadplanner.js` plans inside Homey and pushes to `/api/ingest`; the
@@ -63,14 +69,17 @@ JSON export/import; example profiles in `app/profiles/`), `score.py` (daily scor
 calculation or Claude via `CLAUDE_API_KEY`), `advice.py` (preheating advice in `adviezen`).
 
 **Extension points**
-- A battery brand: an entry in `DRIVERS` in `homey/Accu-Uitvoerder.js` (`read`, `auto`, `power`).
+- A device driver for the bridge: a class in `app/bridge/drivers/` registered in `REGISTRY`, with `describe()` for its
+  settings and `TESTED = False` until it ran on real hardware.
+- A battery brand for Homey: an entry in `DRIVERS` in `homey/Accu-Uitvoerder.js` (`read`, `auto`, `power`).
 - A price source: a function in `_DAY_SOURCES` plus a name in `PRICE_SOURCES` in `app/planner/sources.py`; save a real
   answer under `tests/fixtures/sources/`.
 - At most two batteries per profile: the history rows have two battery columns.
 
 ## Hard limits
 
-- The container never talks to batteries or to Homey; only the Homey link controls devices. Safety in Homey (fuse per
+- The container never talks to batteries, devices or Homey; only a link (the Homey script or the bridge) controls devices.
+  Never run both on the same batteries. Safety in Homey (fuse per
   phase, reserve, cold, fresh data) has the last word; the container applies the same rules so its plan is realistic.
 - Standard library only for the application; a dependency needs a strong reason and a pinned version.
 - Times: stored and exchanged in UTC as `YYYY-MM-DDTHH:MM` (start of the quarter); calendar days and display use the

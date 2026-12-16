@@ -239,6 +239,15 @@ class StatusChecklist(unittest.TestCase):
         )
         self.assertEqual(silent[('accu', 'accu-1')], 'wacht')
 
+    def test_a_bridge_counts_as_a_connected_link(self):
+        script = [c for c in api.controles(self.facts(koppeling='bridge 0.1')) if c['id'] == 'script'][0]
+        self.assertEqual((script['staat'], script['link']), ('ok', 'bridge'))
+        stale = [c for c in api.controles(self.facts(koppeling='bridge 0.1', ontvangst_min=90)) if c['id'] == 'script']
+        self.assertEqual((stale[0]['staat'], stale[0]['link']), ('fout', 'bridge'))
+        for other in (None, 'Accu-Uitvoerder 0.9'):
+            plain = [c for c in api.controles(self.facts(koppeling=other)) if c['id'] == 'script'][0]
+            self.assertNotIn('link', plain)
+
     def test_battery_missing_from_the_status_warns_by_name(self):
         states = self.states(accus=['accu-1', 'accu-2'])
         self.assertEqual((states[('accu', 'accu-1')], states[('accu', 'accu-2')]), ('ok', 'waarschuwing'))
@@ -266,3 +275,41 @@ class StatusChecklist(unittest.TestCase):
     def test_endpoint_answers_with_a_list(self):
         antwoord = api.api_status_lijst()
         self.assertEqual(antwoord['controles'][0]['id'], 'container')
+
+
+class BridgeLinkAndForm(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        storage.init_db()
+
+    def bridge_link(self):
+        return [c for c in api.api_status_lijst()['controles'] if c['id'] == 'script'][0].get('link')
+
+    def now(self):
+        return datetime.now(UTC).isoformat()
+
+    def step_from(self, link):
+        from unittest import mock
+
+        def deliver(_packet):  # what verwerk does to the delivery time
+            with storage.db() as con:
+                storage.kv_zet(con, 'laatste_ontvangst', self.now())
+
+        with (
+            mock.patch.object(ingest.control, 'step', return_value=({'gemaakt': 'x'}, {})),
+            mock.patch.object(ingest, 'verwerk', side_effect=deliver),
+        ):
+            ingest.api_stap({'koppeling': link})
+
+    def test_a_bridge_step_shows_the_bridge_until_the_old_script_delivers_again(self):
+        self.step_from('bridge 0.1')
+        self.assertEqual(self.bridge_link(), 'bridge')
+        ingest.verwerk({'status': {'t': self.now(), 'accus': []}})
+        self.assertIsNone(self.bridge_link())
+        self.step_from('Accu-Uitvoerder 0.9')
+        self.assertIsNone(self.bridge_link())
+
+    def test_the_dashboard_view_marks_untested_drivers(self):
+        drivers = api.api_bridge_dashboard()['drivers']
+        self.assertTrue(drivers)
+        self.assertTrue(all(d['verified'] is False for d in drivers.values()))

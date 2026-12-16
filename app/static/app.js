@@ -356,13 +356,13 @@
     $('status-sub').textContent = open ? t('status.sub', { aantal: open }) : t('status.alles_goed');
     $('controles').replaceChildren(...lijst.map(c => {
       const bron = c.id === 'bron' && c.naam ? NAMEN(c.naam) : c.naam;
-      const sleutel = c.id === 'script' && c.minuten == null ? 'status.c.script.nooit' : 'status.c.' + c.id + '.' + (c.bron || c.staat);
+      const sleutel = c.id === 'script' && c.minuten == null ? 'status.c.script.nooit' : 'status.c.' + c.id + '.' + (c.bron || c.staat) + (c.link ? '_' + c.link : '');
       const tekst = t(sleutel, { ...c, naam: bron, fout: c.fout || '', soc: c.soc != null ? nl(c.soc, 0) : '' });
       const rij = el('li', { className: 'controle ' + c.staat },
         el('span', { className: 'icoon', textContent: ICOON[c.staat], title: t('status.staat.' + c.staat) }),
         el('span', {}, tekst));
       rij.firstChild.style.background = KLEUR[c.staat];
-      if (c.staat === 'waarschuwing' || c.staat === 'fout') rij.lastChild.append(el('small', { className: 'kaart-sub', textContent: t('status.fix.' + c.id) }));
+      if (c.staat === 'waarschuwing' || c.staat === 'fout') rij.lastChild.append(el('small', { className: 'kaart-sub', textContent: t('status.fix.' + c.id + (c.link ? '_' + c.link : '')) }));
       return rij;
     }));
   }

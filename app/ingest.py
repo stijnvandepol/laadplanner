@@ -153,6 +153,9 @@ def api_stap(p, gemeten=True):
         verwerk(pakket)
         with db() as con:
             kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
+            # the link name is only valid until the next delivery by someone else (the old script's ingest)
+            kv_zet(con, 'laatste_koppeling', {'naam': str(p.get('koppeling') or '')[:40],
+                                              'ontvangst': kv_lees(con, 'laatste_ontvangst')[0]})
     return antwoord
 
 def api_status(p):
