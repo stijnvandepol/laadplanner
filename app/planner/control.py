@@ -297,6 +297,7 @@ def _storage_packet(
             'live': True,
             'actie': result.action,
             'uitvoer': f'container stuurt via {link}',
+            'reden': '; '.join(dict.fromkeys(c.reason for c in result.commands if c.reason)) or None,
             'accus': [
                 {
                     'naam': name,

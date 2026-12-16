@@ -21,8 +21,23 @@ and the project uses [Semantic Versioning](https://semver.org/).
   stored value).
 - `sturen` in step and status answers, when the dashboard decided; the link remembers `sturen: false` until it sees
   `true` (see `docs/protocol-v1.md`).
+- Overzicht tab, the landing tab for returning users: what the batteries do now and until when, the level per battery,
+  today's result, a health line and a *Cijfers* section (saving, own use, cycles, forecast error). Phone guide:
+  `docs/phone.md`.
+- `GET /api/overzicht` and `GET /api/cijfers` (behind the dashboard password) feed the tab. The statistics
+  (`app/stats.py`) are pure functions over the score log; only complete days (at least 80 measured quarters, before
+  today) count in the week and month totals.
+- `lad` and `ont` in the score log: gross kWh charged into and discharged from the batteries per day, the basis of
+  the cycle count. Days logged before this have no cycle figure.
+- Verdict banner at the top of the Status tab (*All working*, *Attention*, *Fault*, *Waiting for data*).
+- Web app manifest, service worker and icons: the dashboard can be added to the home screen. The service worker
+  (shell only, never `/api/`) registers over HTTPS or on localhost. The manifest, `/sw.js` and the icons are served
+  without the password because browsers fetch them without credentials; they hold no personal data.
 
 ### Changed
+- Static files are sent with `Cache-Control: no-cache`: the browser fetches static files again instead of using an
+  old copy.
+- The stored plan status now has a `reden` field (the reasons of the commands, or null), shown in the Overzicht tab.
 - The Status check of the link says *bridge* when the last message came from the bridge (`koppeling: "bridge <version>"`).
 - Without phase currents (no meter, meter failed, or a meter without phases) the bridge replaces a LADEN command by a
   hold at 0 W with the report `zekering onbekend, laden gestopt`; stricter than the Homey script.

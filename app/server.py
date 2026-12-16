@@ -16,6 +16,7 @@ from api import (
     api_bridge,
     api_bridge_dashboard,
     api_bridge_zet,
+    api_cijfers,
     api_dag,
     api_export,
     api_health,
@@ -24,6 +25,7 @@ from api import (
     api_koppeling,
     api_model,
     api_nu,
+    api_overzicht,
     api_schaduw,
     api_status_lijst,
     api_week,
@@ -52,7 +54,13 @@ log = logging.getLogger('laadplanner')
 # ---------------------------------------------------------------------
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
-        '.svg': 'image/svg+xml', '.ico': 'image/x-icon'}
+        '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png',
+        '.webmanifest': 'application/manifest+json'}
+# Browsers fetch the manifest, the icons and the service worker without credentials, so these exact paths are
+# served without the dashboard password. They hold no personal data. Everything else stays behind the password.
+PUBLIEKE_BESTANDEN = frozenset({
+    '/manifest.webmanifest', '/sw.js', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
+    '/icons/apple-touch-icon.png'})
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f'Laadplanner/{__version__}'
@@ -65,13 +73,15 @@ class Handler(BaseHTTPRequestHandler):
         """Korte foutmelding naar buiten; de details staan in het log."""
         return self.stuur(code, {'fout': melding})
 
-    def stuur(self, code, data, mime='application/json; charset=utf-8'):
+    def stuur(self, code, data, mime='application/json; charset=utf-8', cache='no-store', extra=()):
         body = data if isinstance(data, bytes) else json.dumps(data, separators=(',', ':')).encode()
         self.send_response(code)
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
+        for naam, waarde in extra:
+            self.send_header(naam, waarde)
         self.end_headers()
         self.wfile.write(body)
 
@@ -124,11 +134,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(401, {'fout': 'token klopt niet'})
             return self.stuur(200, api_bridge())
         # /health blijft open: de healthcheck van Docker heeft geen wachtwoord
-        if u.path != '/health' and not self.ingelogd():
+        if u.path != '/health' and u.path not in PUBLIEKE_BESTANDEN and not self.ingelogd():
             return self.vraag_wachtwoord()
         try:
             if u.path == '/api/nu':
                 return self.stuur(200, api_nu())
+            if u.path == '/api/overzicht':
+                return self.stuur(200, api_overzicht())
+            if u.path == '/api/cijfers':
+                return self.stuur(200, api_cijfers())
             if u.path == '/api/dag':
                 return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
@@ -169,7 +183,13 @@ class Handler(BaseHTTPRequestHandler):
         if not pad.startswith(os.path.realpath(conf.STATIC) + os.sep) or not os.path.isfile(pad):
             return self.stuur(404, {'fout': 'niet gevonden'})
         with open(pad, 'rb') as f:
-            self.stuur(200, f.read(), MIME.get(os.path.splitext(pad)[1], 'application/octet-stream'))
+            body = f.read()
+        extra = ()
+        if u.path == '/sw.js':      # the cache name carries the version, so a release replaces the old cache
+            body = body.replace(b'__VERSION__', __version__.encode())
+            extra = (('Service-Worker-Allowed', '/'),)
+        # no-cache: the browser may keep a copy but must ask again, so a new release is never hidden by an old file
+        self.stuur(200, body, MIME.get(os.path.splitext(pad)[1], 'application/octet-stream'), 'no-cache', extra)
 
     def lees_json(self):
         """Het JSON-object uit de body, of None nadat de foutmelding verstuurd is."""

@@ -41,6 +41,7 @@
     toepassen();
     await laad('grafiek.js');
     await laad('start.js');
+    await laad('overzicht.js');
     await laad('app.js');
   })();
 })();

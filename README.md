@@ -139,7 +139,8 @@ dashboard-only phase.
 
 1. In HomeyScript, open the script **Laadplanner** (copy from [`homey/referentie/Laadplanner.js`](homey/referentie/Laadplanner.js)
    and fill in your own device ids at the top).
-2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token (in the tab **Start**, or at `/api/v1/koppeling` behind the password; `DASHBOARD_TOKEN` in `.env` if you set one).
+2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token (in the tab
+   **Start**, or at `/api/v1/koppeling` behind the password; `DASHBOARD_TOKEN` in `.env` if you set one).
 3. Save. After the next quarter the dashboard fills; ten days of history arrive with the first run after the full hour.
 
 If the dashboard is unreachable, Homey shows "dashboard niet bereikbaar" on its timeline. Battery control continues:
@@ -220,14 +221,21 @@ With the container in control you can steer it yourself:
 
 ## Dashboard
 
+- **Overzicht**: the glance screen and the tab you land on (a fresh installation opens on **Start**). What the
+  batteries do now and until when, the level per battery, today's result, a plain-words health line and a *Cijfers*
+  section: what the batteries saved, how much solar you used yourself and the charge cycles over the last 7 and 30
+  days, a chart of the last 14 days and how far the forecasts were off. Made for a phone; see
+  [`docs/phone.md`](docs/phone.md) for what every number means.
 - **Nu**: battery levels, what they do, the price and the plan for 72 hours.
 - **Dag**: actual against predicted per day: consumption, battery content, prices with actions, solar.
-- **Week**: weekly forecast and a look back at the last 14 days.
+- **Week**: weekly forecast, a look back at the last 14 days and the learned consumption.
 - **Instellingen**: household profile, planner settings, export/import and the change log.
-- **Model**: efficiency, when charging pays off, solar factor, learned consumption, settings, and the
-  **Schaduwmodus** card: how often the container decides the same as Homey, and where not.
+- **Status**: a verdict in plain words (*All working*, *Attention*, *Fault* or *Waiting for data*), the checklist
+  behind it, the model (efficiency, when charging pays off, solar factor) and the **Schaduwmodus** card: how often
+  the container decides the same as Homey, and where not.
 
-Every chart has a *Tabel* button with the same numbers.
+Every chart has a *Tabel* button with the same numbers. The dashboard can be added to the home screen of a phone; installing it as an app (with the
+service worker) needs HTTPS, see [`docs/phone.md`](docs/phone.md).
 
 ## FAQ
 
@@ -271,6 +279,10 @@ tax, and a fixed tariff, optionally with a night price. There are no presets per
 
 **My battery is not a Marstek.** Try the driver `homey_target_power` as a trial, or write a driver of a few lines
 (see [`CONTRIBUTING.md`](CONTRIBUTING.md)). Report what you find, with the app and the battery, in an issue.
+
+**Can I see it on my phone?** Yes. Open the dashboard address on your phone and use *Add to Home Screen*; the
+*Overzicht* tab is made for a small screen. Away from home, reach it through a VPN such as Tailscale or WireGuard, and
+never forward the dashboard port on your router. Details, and what the numbers mean: [`docs/phone.md`](docs/phone.md).
 
 **Do I have to use the dashboard in Dutch?** No: the dashboard follows the language of your browser (Dutch or
 English). Some texts that the server makes itself, such as the names of settings, are still Dutch.

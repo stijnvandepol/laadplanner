@@ -6,6 +6,8 @@ Same fields as the 'lp_score' of the reference script, so the dashboard and the 
   n      measured quarters                           pv        solar (kWh)
   afn    from the grid (kWh)                         ter       to the grid (kWh)
   acc    net charged into the batteries (kWh)        p         average price of the day
+  lad    gross charged into the batteries (kWh)      ont       gross discharged from the batteries (kWh)
+         (per quarter: the positive / negative part of the net battery energy; missing in older days)
   k      costs (EUR)                                 kZ        costs had there been no batteries (EUR)
   act    quarters per action
   vsp    forecast for later days: [average price, consumption, solar, 1 = price was predicted]
@@ -104,6 +106,12 @@ def update(
             day['afn'] = round_to(day['afn'] + d_in, 3)
             day['ter'] = round_to(day['ter'] + d_out, 3)
             day['acc'] = round_to(day['acc'] + d_battery, 3)
+            if day['n'] == 0:  # the gross fields start with the first measured quarter, not in the first plan (the
+                day.setdefault('lad', 0)  # record of the first plan equals the reference script's)
+                day.setdefault('ont', 0)
+            if 'lad' in day and 'ont' in day:  # a day that started before these fields has no usable gross figure
+                day['lad'] = round_to(day['lad'] + max(d_battery, 0), 3)
+                day['ont'] = round_to(day['ont'] + max(-d_battery, 0), 3)
             day['k'] = round_to(day['k'] + d_in * previous['koop'] - d_out * previous['verkoop'], 4)
             price = previous['koop'] if without >= 0 else previous['verkoop']
             day['kZ'] = round_to(day['kZ'] + without * price, 4)

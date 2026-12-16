@@ -66,7 +66,8 @@
     const m = $('melding');
     m.replaceChildren();
     const regels = [];
-    if (oud) regels.push(['!', 'var(--waarschuwing)', laatst
+    // the Overzicht tab says this itself, with the age, in its state card
+    if (oud && actief !== 'overzicht') regels.push(['!', 'var(--waarschuwing)', laatst
       ? t('melding.stil', { min: Math.round((Date.now() - laatst) / 60000) })
       : t('melding.niets')]);
     if (nu.fout && typeof nu.fout === 'string') {
@@ -351,7 +352,10 @@
   const ICOON = { ok: '✓', waarschuwing: '!', fout: '✕', wacht: '…' };
   const KLEUR = { ok: 'var(--goed)', waarschuwing: 'var(--waarschuwing)', fout: 'var(--kritiek)', wacht: 'var(--neutraal)' };
   async function laadControles() {
-    const lijst = (await haal('/api/status')).controles;
+    // the verdict comes from the same data as the Overzicht health card; the list below stays the detail
+    const [data, ov] = await Promise.all([haal('/api/status'), haal('/api/overzicht').catch(() => null)]);
+    $('status-oordeel').replaceChildren(...(ov ? [window.Overzicht.statusBanner(ov)] : []));
+    const lijst = data.controles;
     const open = lijst.filter(c => c.staat === 'waarschuwing' || c.staat === 'fout').length;
     $('status-sub').textContent = open ? t('status.sub', { aantal: open }) : t('status.alles_goed');
     $('controles').replaceChildren(...lijst.map(c => {
@@ -530,9 +534,9 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { start: () => window.Start.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
+  const LADERS = { start: () => window.Start.laad(), overzicht: () => window.Overzicht.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
     status: async () => { await laadControles(); toonModel(await haal('/api/model')); await laadSchaduw().catch(() => {}); } };
-  let actief = 'nu';
+  let actief = 'overzicht';
   async function toon(tab) {
     actief = tab;
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
@@ -555,10 +559,10 @@
   const uitAdres = () => {
     const [h, arg] = location.hash.slice(1).split('=');
     if (h === 'dag' && /^\d{4}-\d{2}-\d{2}$/.test(arg || '')) dagGekozen = arg;
-    return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'nu';
+    return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'overzicht';
   };
   window.addEventListener('hashchange', () => { const h = uitAdres(); if (h !== actief || h === 'dag') toon(h); });
-  // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Nu
+  // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Overzicht
   async function eersteTab() {
     if (location.hash) return uitAdres();
     try {
