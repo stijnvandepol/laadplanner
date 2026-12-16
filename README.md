@@ -24,7 +24,7 @@ Homey (script)                                       Container (this repo)
 
 Without Homey, the **bridge** (a second process from the same image) takes the place of the script: it reads the
 meter, solar inverters and batteries over their local network APIs and asks the same container. See
-[`docs/bridge.md`](docs/bridge.md). Its drivers are **not tested on real hardware yet**.
+[`docs/bridge.md`](docs/bridge.md). Its drivers are **not tested on real hardware yet**, see [Drivers](#drivers).
 
 - **Plan**: dynamic programming over 72 hours; actions per quarter: `AUTO` (battery keeps the meter at zero),
   `VASTHOUDEN` (hold), `LADEN` (charge from the grid).
@@ -268,7 +268,7 @@ UDP connection.
 **Do I need Homey?** No, but Homey is the tested route. Without it you run the bridge next to the container
 ([`docs/bridge.md`](docs/bridge.md)); it talks to a Marstek Venus (local UDP API), a HomeWizard P1 meter or any device
 with a simple JSON API. Those drivers have not been run on real devices yet, so start in trial and report what you
-see in an issue.
+see in an issue. Another device? Write a driver: [`docs/drivers.md`](docs/drivers.md).
 
 **Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
 network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
@@ -286,6 +286,20 @@ never forward the dashboard port on your router. Details, and what the numbers m
 
 **Do I have to use the dashboard in Dutch?** No: the dashboard follows the language of your browser (Dutch or
 English). Some texts that the server makes itself, such as the names of settings, are still Dutch.
+
+## Drivers
+
+The drivers of the bridge (without Homey). "Tested" means someone ran it on real hardware and reported it; none has yet.
+
+| Driver | Role | Device | Tested |
+|---|---|---|---|
+| `marstek_udp` | battery | Marstek Venus, local UDP API | no |
+| `homewizard_p1` | meter | HomeWizard P1 meter, local API v1 | no |
+| `generic_http` | meter, solar or battery | any device with a simple JSON-over-HTTP API | no |
+| your own file | meter, solar or battery | anything, in one Python file | never (custom drivers are not verified) |
+
+Your device is not on the list? Write a driver in one file: [`docs/drivers.md`](docs/drivers.md) has the contract, a
+template and a worked example. A custom driver is code you run yourself, without a sandbox.
 
 ## Security
 

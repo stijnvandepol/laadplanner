@@ -5,6 +5,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Custom bridge drivers: `*.py` files in the bridge's drivers folder (`BRIDGE_DRIVERS`, default `/data/drivers`, so
+  `./data-bridge/drivers/` in the compose example). The bridge rescans the folder, reloads a file only when its content
+  changed and runs every call into a driver under a 10-second guard. There is no sandbox: a custom driver is code you run
+  yourself. A custom driver is never marked tested; a custom battery defaults to `HOLDS_LAST_POWER = True`.
+- `python -m bridge.check FILE [key=value ...]`: load and read one driver file, never sets a power.
+- Start tab: the settings form of a custom driver comes from its `describe()`; **Test dit apparaat** (reads once, never
+  writes), **Zoek apparaten** (Marstek, UDP broadcast, needs host networking on Linux) and the panel *Eigen drivers* with
+  load errors.
+- `POST /api/v1/bridge/drivers`, `GET` and `POST /api/v1/bridge/job` (bridge, bearer token) and `POST /api/bridge/job`,
+  `GET /api/bridge/job?id=` (dashboard): additive, see `docs/protocol-v1.md`. A test job restores a saved `***` password
+  only when no other setting of that device changed.
+- `docs/drivers.md`: how to write a driver, with `docs/examples/driver_template.py` and `docs/examples/demo_meter.py`
+  (both tested), and a driver status table in the README.
+
+### Fixed
+- The Start tab's automatic refresh of the bridge settings no longer runs after the bridge form was touched, so typing is
+  not overwritten.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
