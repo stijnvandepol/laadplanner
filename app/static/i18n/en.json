@@ -489,6 +489,7 @@
   "bt.bezig": "Busy… the bridge is working on it.",
   "bt.klaar": "Done.",
   "bt.reageert_niet": "The bridge does not respond: is it running and is the token right? Then try again.",
+  "bt.apparaat_stil": "The bridge got the job, but the device did not answer in time. Check that it is on and the address is right, then try again.",
   "bt.vervangen": "Stopped: a new test or search was started.",
   "bt.niet_gestart": "Could not start: {fout}",
   "bt.test_mislukt": "The device could not be read: {fout}",

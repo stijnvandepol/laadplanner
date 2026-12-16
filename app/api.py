@@ -463,10 +463,30 @@ def _bridge_limits(con, config):
     return minimum, limit
 
 
-def api_bridge():
+CONTACT_EVERY_S = 60   # the bridge's last contact is written at most this often (it asks every few seconds)
+_contact_at = None     # time.time() of the last write, in this process
+
+
+def _iso(nu):
+    return datetime.fromtimestamp(nu, timezone.utc).isoformat(timespec='seconds')
+
+
+def _bridge_contact(con, nu):
+    """Record that the bridge asked (config or job poll), throttled so the polls cause no write storm. A clock that
+    stepped back writes again."""
+    global _contact_at
+    if _contact_at is not None and 0 <= nu - _contact_at < CONTACT_EVERY_S:
+        return
+    _contact_at = nu
+    kv_zet(con, 'bridge_contact', _iso(nu))
+
+
+def api_bridge(nu=None):
     """For the bridge (bearer token): the full configuration, passwords included."""
+    nu = time.time() if nu is None else nu
     with _lock, db() as con:
-        _purge_job(con)
+        _purge_job(con, nu)
+        _bridge_contact(con, nu)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
     return {'config': config, 'min': minimum, 'max_w': limit}
@@ -479,10 +499,13 @@ def api_bridge_dashboard():
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
         reported = kv_lees(con, 'bridge_drivers')[0] or {}
+        contact = kv_lees(con, 'bridge_contact')[0]
     drivers = bridgeconf.catalogue(reported.get('drivers'))
+    # last seen: a catalogue report, a config fetch or a job poll, whichever is newer (one ISO format: compares as text)
+    seen = [x for x in (reported.get('t'), contact) if isinstance(x, str)]
     return {'config': bridgeconf.settings_for_dashboard(config, reported.get('drivers')), 'min': minimum,
             'max_w': limit, 'accus': list(minimum), 'drivers': drivers, 'fouten': reported.get('fouten') or [],
-            'bridge_gezien': reported.get('t')}
+            'bridge_gezien': max(seen) if seen else None}
 
 
 def api_bridge_zet(p):
@@ -504,7 +527,7 @@ def api_bridge_drivers(p):
     """From the bridge (bearer token): the catalogue of its custom drivers, stored as checked data only. The
     container never loads or runs a custom driver. Raises bridgeconf.Invalid for a body that cannot be used."""
     checked = bridgeconf.check_report(p)
-    with db() as con:
+    with _lock, db() as con:
         kv_zet(con, 'bridge_drivers', {'t': datetime.now(timezone.utc).isoformat(timespec='seconds'), **checked})
     return {'ok': True}
 
@@ -512,7 +535,10 @@ def api_bridge_drivers(p):
 # ---------------------------------------------------------------------
 # Bridge jobs: "test this device" and "search", one job slot (kv bridge_job)
 # ---------------------------------------------------------------------
-JOB_TTL_S = 60      # a job that is not done this long after it was asked for is 'verlopen' (the bridge did not answer)
+JOB_TTL_S = 60      # a job the bridge did not pick up this long after it was asked for is 'verlopen'
+# A job the bridge picked up ('bezig') has this long from the pickup: longer than the longest job the bridge can run
+# (bridge.jobs.job_reserve_s(), pinned by a test), so a slow but working device is not cut off by the pickup limit.
+JOB_BUSY_S = 45
 
 
 def _job(con):
@@ -521,9 +547,14 @@ def _job(con):
 
 
 def _job_state(job, nu):
-    if job['staat'] != 'klaar' and nu - job.get('t', 0) > JOB_TTL_S:
-        return 'verlopen'
-    return job['staat']
+    if job['staat'] == 'klaar':
+        return 'klaar'
+    picked = job.get('opgehaald')
+    if job['staat'] == 'bezig' and isinstance(picked, (int, float)):
+        late = nu - picked > JOB_BUSY_S
+    else:   # waiting, or busy from before the pickup time was stored
+        late = nu - job.get('t', 0) > JOB_TTL_S
+    return 'verlopen' if late else job['staat']
 
 
 def _forget_if_expired(con, job, nu):
@@ -576,9 +607,11 @@ def api_bridge_job(job_id, nu=None):
         if job is not None:
             _forget_if_expired(con, job, nu)
     if not _same_id(job, job_id):
-        return {'staat': 'verlopen', 'soort': None, 'resultaat': None}
+        return {'staat': 'verlopen', 'soort': None, 'resultaat': None, 'opgehaald': False}
     staat = _job_state(job, nu)
-    return {'staat': staat, 'soort': job.get('soort'), 'resultaat': job.get('resultaat') if staat == 'klaar' else None}
+    # opgehaald: the bridge picked the job up; an expired job that was picked up means the device did not answer in time
+    return {'staat': staat, 'soort': job.get('soort'), 'resultaat': job.get('resultaat') if staat == 'klaar' else None,
+            'opgehaald': job['staat'] in ('bezig', 'klaar')}
 
 
 def api_bridge_job_haal(nu=None):
@@ -586,14 +619,16 @@ def api_bridge_job_haal(nu=None):
     An expired job drops its settings and secrets."""
     nu = time.time() if nu is None else nu
     with _lock, db() as con:
+        _bridge_contact(con, nu)
         job = _job(con)
-        if job is None or job['staat'] != 'wacht' or _job_state(job, nu) == 'verlopen':
+        # no settings left: purged after it expired (a clock that stepped back can make it look waiting again)
+        if job is None or job['staat'] != 'wacht' or _job_state(job, nu) == 'verlopen' or 'settings' not in job:
             if job is not None:
                 _forget_if_expired(con, job, nu)
             return {'job': None}
-        out = {k: job[k] for k in ('id', 'soort', 'driver', 'slot', 'settings')}
+        out = {k: job.get(k) for k in ('id', 'soort', 'driver', 'slot', 'settings')}
         job = {k: v for k, v in job.items() if k != 'settings'}
-        kv_zet(con, 'bridge_job', {**job, 'staat': 'bezig'})
+        kv_zet(con, 'bridge_job', {**job, 'staat': 'bezig', 'opgehaald': nu})
     return {'job': out}
 
 

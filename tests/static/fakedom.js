@@ -23,7 +23,11 @@ class El {
     const sel = opts.filter(o => o.selected).pop() || opts[0];
     return sel ? sel._value : '';
   }
-  set value(v) { if (this.tagName === 'SELECT') this._picked = String(v); else this._value = String(v); }
+  // as a browser: a number input drops a value that is not a number (so a '***' there would be lost)
+  set value(v) {
+    if (this.tagName === 'SELECT') this._picked = String(v);
+    else this._value = this.tagName === 'INPUT' && this.type === 'number' && (String(v).trim() === '' || isNaN(Number(v))) ? '' : String(v);
+  }
   get options() { return this.all().filter(e => e.tagName === 'OPTION'); }
   get selectedIndex() { return this.options.findIndex(o => o._value === this.value); }
   append(...kids) {

@@ -489,6 +489,7 @@
   "bt.bezig": "Bezig… de bridge is ermee aan de slag.",
   "bt.klaar": "Klaar.",
   "bt.reageert_niet": "De bridge reageert niet: draait hij en is het token goed? Probeer het daarna opnieuw.",
+  "bt.apparaat_stil": "De bridge kreeg de taak, maar het apparaat antwoordde niet op tijd. Kijk of het aan staat en het adres klopt, en probeer het opnieuw.",
   "bt.vervangen": "Gestopt: er is een nieuwe test of zoekopdracht gestart.",
   "bt.niet_gestart": "Starten lukte niet: {fout}",
   "bt.test_mislukt": "Het apparaat kon niet worden gelezen: {fout}",

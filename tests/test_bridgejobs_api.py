@@ -199,6 +199,47 @@ class Unit(unittest.TestCase):
         back = bridgeconf.restore_masked({'accus': bridgeconf.settings_for_dashboard(config, cat)['accus']}, config)
         self.assertEqual(back['accus'][0]['settings'], config['accus'][0]['settings'])
 
+    def test_a_secret_looking_number_field_stays_masked_and_round_trips(self):
+        # a numeric 'pin' is a real secret: masked like any secret-looking key; the dashboard sends '***' back (from a
+        # password input, never a number input) and the stored number is restored
+        velden = [
+            {'key': 'host', 'label': 'H', 'kind': 'text'},
+            {'key': 'pin', 'label': 'Pin number', 'kind': 'number', 'required': False},
+            {'key': 'ping_interval_s', 'label': 'Ping', 'kind': 'number', 'required': False},
+            {'key': 'interval_s', 'label': 'Interval', 'kind': 'number', 'required': False},
+            {'key': 'api_key', 'label': 'Key', 'kind': 'text', 'required': False},
+        ]
+        cat = bridgeconf.check_report(report(my_bat={'rol': 'battery', 'velden': velden}))['drivers']
+        settings = {'host': 'h', 'pin': 1234, 'ping_interval_s': 2.5, 'interval_s': 30, 'api_key': 'k'}
+        config = bridgeconf.clean({'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': settings}]}, NAMES, cat)
+        self.assertEqual(config['accus'][0]['geheim'], ['api_key', 'pin', 'ping_interval_s'])
+        seen = bridgeconf.settings_for_dashboard(config, cat)['accus'][0]['settings']
+        self.assertEqual(
+            seen, {'host': 'h', 'pin': '***', 'ping_interval_s': '***', 'interval_s': 30, 'api_key': '***'}
+        )
+        self.assertNotIn('1234', json.dumps(seen))
+        # the dashboard sends back what it was shown: every value is kept, numbers as numbers
+        form = bridgeconf.restore_masked({'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': seen}]}, config)
+        saved = bridgeconf.clean(form, NAMES, cat, config)
+        self.assertEqual(saved['accus'][0]['settings'], settings)
+        self.assertIs(type(saved['accus'][0]['settings']['pin']), int)
+        # a retyped pin is saved as the number the dashboard sends
+        retyped = {**seen, 'pin': 4321}
+        form = bridgeconf.restore_masked(
+            {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': retyped}]}, config
+        )
+        self.assertEqual(bridgeconf.clean(form, NAMES, cat, config)['accus'][0]['settings']['pin'], 4321)
+
+    def test_a_password_is_stored_as_text(self):
+        cat = stored(report())
+        config = bridgeconf.clean(
+            {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': {'host': 'h', 'secret': 1234}}]}, NAMES, cat
+        )
+        self.assertEqual(config['accus'][0]['settings']['secret'], '1234')
+        as_number = [{**f, 'kind': 'number'} if f['key'] == 'secret' else f for f in fields()]
+        later = stored(report(my_bat={'rol': 'battery', 'velden': as_number}))
+        self.assertEqual(bridgeconf.settings_for_dashboard(config, later)['accus'][0]['settings']['secret'], '***')
+
     def test_later_report_cannot_expose_a_saved_secret(self):
         cat = stored(report())
         config = bridgeconf.clean(
@@ -259,7 +300,7 @@ class Http(unittest.TestCase):
 
     def setUp(self):
         with storage.db() as con:
-            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job')")
+            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job', 'bridge_contact')")
         patch = unittest.mock.patch.object(conf, 'WACHTWOORD', 'geheim')
         patch.start()
         self.addCleanup(patch.stop)
@@ -411,7 +452,7 @@ class Http(unittest.TestCase):
         self.assertEqual(sorted(answer), ['id'])
         job_id = answer['id']
         _, seen = self.call('GET', f'/api/bridge/job?id={job_id}', password='geheim')
-        self.assertEqual(seen, {'staat': 'wacht', 'soort': 'test', 'resultaat': None})
+        self.assertEqual(seen, {'staat': 'wacht', 'soort': 'test', 'resultaat': None, 'opgehaald': False})
         _, fetched = self.call('GET', '/api/v1/bridge/job', token=True)
         self.assertEqual(fetched['job']['settings'], {'host': 'h', 'secret': 'pw'})
         self.assertEqual(fetched['job']['slot'], 'accus')
@@ -443,7 +484,7 @@ class Jobs(unittest.TestCase):
 
     def setUp(self):
         with storage.db() as con:
-            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job')")
+            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job', 'bridge_contact')")
 
     def put(self, key, value):
         with storage.db() as con:
@@ -468,7 +509,8 @@ class Jobs(unittest.TestCase):
     def test_lifecycle(self):
         job_id = self.create()
         self.assertGreaterEqual(len(job_id), 20)  # secrets.token_urlsafe
-        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 1), {'staat': 'wacht', 'soort': 'test', 'resultaat': None})
+        waiting = {'staat': 'wacht', 'soort': 'test', 'resultaat': None, 'opgehaald': False}
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 1), waiting)
         job = api.api_bridge_job_haal(nu=T0 + 2)['job']
         self.assertEqual(
             job,
@@ -567,6 +609,67 @@ class Jobs(unittest.TestCase):
         self.assertFalse(api.api_bridge_job_resultaat(late, nu=T0 + 170)['bewaard'])
         self.assertEqual(api.api_bridge_job(other, nu=T0 + 170)['staat'], 'verlopen')
 
+    def test_a_busy_job_has_its_own_limit_from_pickup(self):
+        job_id = self.create()
+        api.api_bridge_job_haal(nu=T0 + 55)  # picked up just before the 60 s pickup limit
+        seen = api.api_bridge_job(job_id, nu=T0 + 70)
+        self.assertEqual((seen['staat'], seen['opgehaald']), ('bezig', True))
+        done = {'id': job_id, 'ok': True, 'resultaat': {'lezing': {'net_w': 1}, 'ms': 30000}}
+        self.assertTrue(api.api_bridge_job_resultaat(done, nu=T0 + 85)['bewaard'])
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 86)['staat'], 'klaar')
+
+    def test_expired_busy_and_waiting_jobs_are_told_apart(self):
+        job_id = self.create()
+        api.api_bridge_job_haal(nu=T0 + 10)
+        limit = T0 + 10 + api.JOB_BUSY_S
+        self.assertEqual(api.api_bridge_job(job_id, nu=limit)['staat'], 'bezig')
+        seen = api.api_bridge_job(job_id, nu=limit + 1)
+        self.assertEqual((seen['staat'], seen['opgehaald']), ('verlopen', True))
+        late = {'id': job_id, 'ok': True, 'resultaat': {'lezing': {}, 'ms': 1}}
+        self.assertFalse(api.api_bridge_job_resultaat(late, nu=limit + 1)['bewaard'])
+        never = self.create(nu=T0 + 200)
+        seen = api.api_bridge_job(never, nu=T0 + 200 + api.JOB_TTL_S + 1)
+        self.assertEqual((seen['staat'], seen['opgehaald']), ('verlopen', False))
+        # a busy job stored before the pickup time existed: the old limit from creation
+        self.put('bridge_job', {**self.stored_job(), 'staat': 'bezig'})
+        self.assertEqual(api.api_bridge_job(never, nu=T0 + 200 + api.JOB_TTL_S + 1)['staat'], 'verlopen')
+
+    def test_the_busy_limit_covers_the_longest_job(self):
+        from bridge import jobs
+
+        self.assertGreater(api.JOB_BUSY_S, jobs.job_reserve_s())
+
+    def test_pickup_after_a_purge_and_a_clock_step_back_does_not_fail(self):
+        job_id = self.create()
+        api.api_bridge_job(job_id, nu=T0 + 61)  # expired: the settings are purged
+        self.assertNotIn('settings', self.stored_job())
+        self.assertEqual(api.api_bridge_job_haal(nu=T0 + 10), {'job': None})  # the clock went back
+
+    def test_last_contact_of_the_bridge_is_recorded_at_most_once_a_minute(self):
+        with storage.db() as con:
+            con.execute("DELETE FROM kv WHERE k = 'bridge_contact'")
+        api._contact_at = None
+        self.assertIsNone(api.api_bridge_dashboard()['bridge_gezien'])
+        writes = []
+        real = api.kv_zet
+
+        def counting(con, k, v):
+            if k == 'bridge_contact':
+                writes.append(v)
+            return real(con, k, v)
+
+        with unittest.mock.patch.object(api, 'kv_zet', counting):
+            api.api_bridge(nu=T0)
+            for i in range(1, 12):
+                api.api_bridge_job_haal(nu=T0 + i * 5)  # a poll every 5 s
+            api.api_bridge(nu=T0 + 61)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(api.api_bridge_dashboard()['bridge_gezien'], api._iso(T0 + 61))
+        # a catalogue report newer than the last contact counts too
+        self.put('bridge_drivers', {'t': api._iso(T0 + 3600), **bridgeconf.check_report(report())})
+        self.assertEqual(api.api_bridge_dashboard()['bridge_gezien'], api._iso(T0 + 3600))
+        api._contact_at = None
+
     def test_wrong_id_and_second_result_are_ignored(self):
         job_id = self.create()
         early = {'id': job_id, 'ok': True, 'resultaat': {'lezing': {'net_w': 1}, 'ms': 1}}
@@ -577,7 +680,8 @@ class Jobs(unittest.TestCase):
         again = {'id': job_id, 'ok': False, 'fout': 'second'}
         self.assertFalse(api.api_bridge_job_resultaat(again, nu=T0 + 3)['bewaard'])
         self.assertTrue(api.api_bridge_job(job_id, nu=T0 + 4)['resultaat']['ok'])
-        self.assertEqual(api.api_bridge_job('nope', nu=T0 + 4), {'staat': 'verlopen', 'soort': None, 'resultaat': None})
+        lost = {'staat': 'verlopen', 'soort': None, 'resultaat': None, 'opgehaald': False}
+        self.assertEqual(api.api_bridge_job('nope', nu=T0 + 4), lost)
         for bad in ({}, {'id': job_id}, {'id': 5, 'ok': True}, {'id': job_id, 'ok': 'yes'}, []):
             with self.subTest(bad=bad), self.assertRaises(bridgeconf.Invalid):
                 api.api_bridge_job_resultaat(bad, nu=T0 + 4)

@@ -106,9 +106,12 @@
       const d = weg && select.value === weg ? null : drivers[select.value];
       velden.replaceChildren(...(d ? d.velden : []).map(f => {
         const bewaard = huidig && huidig.driver === select.value && huidig.settings ? huidig.settings[f.key] : undefined;
-        const veld = el('input', { id: id + '-' + f.key, type: f.kind === 'password' ? 'password' : (f.kind === 'number' ? 'number' : 'text'), required: Boolean(f.required),
-          autocomplete: f.kind === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
-        if (f.kind === 'number') veld.step = 'any';
+        // a masked value ('***') never goes into a number input: the browser would blank it and the save would drop it
+        const verborgen = bewaard === '***';
+        const soort = f.kind === 'password' || verborgen ? 'password' : (f.kind === 'number' ? 'number' : 'text');
+        const veld = el('input', { id: id + '-' + f.key, type: soort, required: Boolean(f.required),
+          autocomplete: soort === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
+        if (soort === 'number') veld.step = 'any';
         if (bewaard != null) veld.value = String(bewaard);
         else if (f.key === 'role') veld.value = rol;
         invoer[f.key] = { veld, kind: f.kind };

@@ -47,6 +47,12 @@ class Wiring(unittest.TestCase):
         self.assertIn("'X-Laadplanner': '1'", TOOLS)
         self.assertRegex(TOOLS, r'POLL_MS = 1000\b')
         self.assertRegex(TOOLS, r'MAX_MS = 60000\b')
+        # a picked-up job has its own limit on the server; the page waits a little longer than that
+        import api
+
+        busy_ms = int(re.search(r'BEZIG_MS = (\d+)', TOOLS).group(1))
+        self.assertGreater(busy_ms, api.JOB_BUSY_S * 1000)
+        self.assertEqual(api.JOB_TTL_S * 1000, int(re.search(r'MAX_MS = (\d+)', TOOLS).group(1)))
         # one job slot on the server: a new job stops the poller of the previous one
         body = TOOLS.split('async function voerUit(')[1].split('\n  }\n')[0]
         self.assertIn("stop(t('bt.vervangen'))", body)
@@ -61,7 +67,11 @@ class Wiring(unittest.TestCase):
         # the decision itself (skip Start only while its form is touched) runs in tests/static/test_bridge_tools.js
         app = (STATIC / 'app.js').read_text(encoding='utf-8')
         line = next(x for x in app.splitlines() if 'setInterval(' in x and 'toon(actief)' in x)
-        self.assertIn('window.Start.magVerversen(actief)', line)
+        self.assertIn('magVerversen(actief)', line)
+        guard = next(x for x in app.splitlines() if 'const magVerversen = ' in x)
+        # a missing start.js does not break the refresh, and the settings form is never redrawn under the user
+        self.assertIn("window.Start && typeof window.Start.magVerversen === 'function'", guard)
+        self.assertIn("tab !== 'instellingen'", guard)
 
     def test_retype_password_refusal_is_recognised(self):
         # the dashboard turns the server's refusal into its own words; the prefix must stay the server's
@@ -104,6 +114,8 @@ class Texts(unittest.TestCase):
         self.assertEqual(nl['bt.zoek'], 'Zoek apparaten')
         self.assertIn('nooit', nl['bt.test_noot'])
         self.assertIn('reageert niet', nl['bt.reageert_niet'])
+        self.assertIn('kreeg de taak', nl['bt.apparaat_stil'])
+        self.assertIn('got the job', catalogue('en')['bt.apparaat_stil'])
         self.assertIn('geen afscherming', nl['bt.geen_afscherming'])
         self.assertIn('eigen driver', nl['bt.eigen_badge'])
         for key in [k for k in nl if k.startswith('bt.teken.') and k != 'bt.teken.controleer' and k != 'bt.teken.geen']:

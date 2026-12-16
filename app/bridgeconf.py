@@ -180,6 +180,8 @@ def _settings(driver: str, raw: Any, where: str, cat: dict[str, dict]) -> dict[s
                 raise Invalid(f'{where}: {key} is te lang (maximaal {MAX_VALUE} tekens)')
             if value == '':
                 continue
+        if fields[key].get('kind') == 'password' and not isinstance(value, str):
+            value = str(value)  # a password is always stored as text (a number sent by a client included)
         if fields[key].get('kind') == 'number' and cat[driver]['eigen']:
             try:
                 ok = not isinstance(value, str) or math.isfinite(float(value))
@@ -295,6 +297,8 @@ def _was_secret(stored: dict | None, slot: str, name: str | None, driver: str) -
 
 
 def _secret_keys(driver: str, cat: dict[str, dict]) -> set[str]:
+    """Password-kind keys, plus (custom drivers) keys that look secret, whatever their kind: a numeric 'pin' is a real
+    secret. The dashboard never puts a masked value in a number input; restore_masked puts the stored number back."""
     custom = cat[driver]['eigen']
     return {
         k for k, f in _fields(driver, cat).items() if f['kind'] == 'password' or (custom and SECRET_KEY.search(k))
@@ -310,7 +314,8 @@ def settings_for_dashboard(config: dict | None, custom: Any = None) -> dict | No
 
     def mask(item):
         """Fail closed: a value is shown only when the current description lists its key with a non-secret kind
-        and the key neither looks secret nor was secret when saved (``geheim``). Everything else is masked."""
+        and the key neither looks secret nor was secret when saved (``geheim``). Everything else is masked, whatever
+        its kind (a number too: the dashboard shows a '***' in a password input and restore_masked puts it back)."""
         saved = item.get('geheim')
         was = set(saved) if isinstance(saved, list) else set()
         item = {k: v for k, v in item.items() if k != 'geheim'}  # the list of secret keys is never shown

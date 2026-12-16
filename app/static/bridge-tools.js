@@ -7,7 +7,8 @@
   'use strict';
   const { t, locale } = window.I18N;
   const POLL_MS = 1000;        // ask for the state of the job every second
-  const MAX_MS = 60000;        // the container gives the bridge 60 s; stop waiting then too
+  const MAX_MS = 60000;        // the container gives the bridge 60 s to pick a job up; stop waiting then too
+  const BEZIG_MS = 50000;      // a picked-up job has 45 s on the server (api.JOB_BUSY_S); stop waiting a bit later
   const STIL_W = 20;           // a battery within +-20 W counts as idle, as on the Nu tab
   const MAX_FOUTEN = 3;        // failed polls in a row before the page says the dashboard does not answer
   // the start of the server's refusal when a saved password would go to a changed device (bridgeconf.SECRET_RETYPE)
@@ -114,8 +115,9 @@
       return;
     }
     const begin = Date.now();
-    let fouten = 0;
+    let fouten = 0, bezigSinds = null;   // when the bridge was first seen working on it: from then the busy limit counts
     const einde = sleutel => { lopend = null; status.textContent = t(sleutel); };
+    const teLaat = () => (bezigSinds !== null ? Date.now() - bezigSinds >= BEZIG_MS : Date.now() - begin >= maxMs);
     const volgende = async () => {
       if (taak.gestopt) return;
       if (!zichtbaar(status)) { stop(); return; }      // redrawn (after a save) or another tab: nobody looks
@@ -125,7 +127,7 @@
       if (!s || typeof s !== 'object') {               // the dashboard itself did not answer: not the bridge's fault
         fouten += 1;
         const sleutel = pollFout(code, fouten);
-        if (sleutel || Date.now() - begin >= maxMs) { einde(sleutel || 'bt.dashboard_stil'); return; }
+        if (sleutel || teLaat()) { einde(sleutel || 'bt.dashboard_stil'); return; }
         taak.timer = setTimeout(volgende, POLL_MS);
         return;
       }
@@ -137,7 +139,10 @@
         return;
       }
       if (s.staat === 'verlopen' && s.soort == null) { einde('bt.taak_kwijt'); return; }   // replaced or unknown id
-      if (s.staat === 'verlopen' || Date.now() - begin >= maxMs) { einde('bt.reageert_niet'); return; }
+      if (s.staat === 'bezig' && bezigSinds === null) bezigSinds = Date.now();
+      // picked up and then expired: the bridge is there, the device did not answer in time
+      if (s.staat === 'verlopen') { einde(s.opgehaald || bezigSinds !== null ? 'bt.apparaat_stil' : 'bt.reageert_niet'); return; }
+      if (teLaat()) { einde(bezigSinds !== null ? 'bt.apparaat_stil' : 'bt.reageert_niet'); return; }
       status.textContent = t(s.staat === 'bezig' ? 'bt.bezig' : 'bt.wachten');
       taak.timer = setTimeout(volgende, POLL_MS);
     };

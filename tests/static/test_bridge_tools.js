@@ -100,6 +100,39 @@ test('verlopen means the bridge did not answer; verlopen without a kind means th
   assert.strictEqual(x.status.textContent, 'bt.taak_kwijt');
 });
 
+test('a job that expired after the bridge picked it up blames the device, not the bridge', async () => {
+  let b = setup([WACHT, BEZIG, { staat: 'verlopen', soort: 'test', resultaat: null, opgehaald: true }]);
+  let x = tools(b);
+  await start(b, x);
+  await b.advance(2000);
+  assert.strictEqual(x.status.textContent, 'bt.apparaat_stil');
+  // the server's flag alone is enough (the page never saw it busy)
+  b = setup([WACHT, { staat: 'verlopen', soort: 'test', resultaat: null, opgehaald: true }]);
+  x = tools(b);
+  await start(b, x);
+  await b.advance(1000);
+  assert.strictEqual(x.status.textContent, 'bt.apparaat_stil');
+});
+
+test('a job picked up late is not cut off by the 60 s pickup limit of the page', async () => {
+  const states = [...Array(59).fill(WACHT), ...Array(40).fill(BEZIG), KLAAR];
+  const b = setup(states);
+  const x = tools(b);
+  await start(b, x);
+  await b.advance(70000);
+  assert.strictEqual(x.status.textContent, 'bt.bezig');   // 11 s busy after 59 s waiting: still waiting for it
+  await b.advance(30000);
+  assert.strictEqual(x.status.textContent, 'bt.klaar');
+  // busy for longer than the server allows: the page stops by itself and blames the device
+  const c = setup([BEZIG]);
+  const y = tools(c);
+  await start(c, y);
+  await c.advance(49000);
+  assert.strictEqual(y.status.textContent, 'bt.bezig');
+  await c.advance(1000);
+  assert.strictEqual(y.status.textContent, 'bt.apparaat_stil');
+});
+
 test('after 60 s of waiting the page says the bridge does not answer and stops polling', async () => {
   const b = setup([WACHT]);
   const x = tools(b);
@@ -195,12 +228,12 @@ test('changed form values clear a test result but keep a search list', async () 
 });
 
 // ---------- start.js in the fake browser ----------
-async function startTab(config) {
+async function startTab(config, velden) {
   const b = setup([KLAAR]);
   load(b, path.join(STATIC, 'start.js'));
   for (const id of ['start-stappen', 'start-sub']) b.document.body.append(Object.assign(b.document.createElement('div'), { id }));
   const meter = { rol: 'meter', verified: false, eigen: false, zoeken: false, velden: [{ key: 'host', label: 'Host', kind: 'text', default: null, required: true }] };
-  const accu = { rol: 'battery', verified: false, eigen: true, zoeken: false, velden: [{ key: 'host', label: 'Host', kind: 'text', default: null, required: true }] };
+  const accu = { rol: 'battery', verified: false, eigen: true, zoeken: false, velden: velden || [{ key: 'host', label: 'Host', kind: 'text', default: null, required: true }] };
   Object.assign(b.routes, {
     'GET /api/sturing': () => ({ json: { kan_wijzigen: true, sturen: false } }),
     'GET /api/status': () => ({ json: { controles: [] } }),
@@ -250,6 +283,27 @@ test('a saved driver of another role is shown as not fitting and kept on save', 
   b.document.body.byText('start.bridge_opslaan').find(e => e.tagName === 'BUTTON').click();
   await b.flush();
   assert.deepStrictEqual(b.saved.accus, [{ naam: 'accu-1', driver: 'homewizard_p1', settings: { host: 'h' } }]);
+});
+
+test('a masked number setting round-trips from a password input; a retyped one is sent as a number', async () => {
+  const veld = (key, kind) => ({ key, label: key, kind, default: null, required: false });
+  const velden = [veld('host', 'text'), veld('pin', 'number'), veld('interval_s', 'number'), veld('api_key', 'password')];
+  const opgeslagen = { naam: 'accu-1', driver: 'mijn_accu', settings: { host: 'h', pin: '***', interval_s: 30, api_key: '***' } };
+  let b = await startTab({ meter: null, zon: [], accus: [opgeslagen] }, velden);
+  const input = key => b.document.getElementById('br-accu-0-' + key);
+  assert.strictEqual(input('pin').type, 'password');     // '***' in a number field: kept, so the server restores it
+  assert.strictEqual(input('pin').value, '***');
+  assert.strictEqual(input('interval_s').type, 'number');
+  assert.strictEqual(input('interval_s').value, '30');
+  assert.strictEqual(input('api_key').type, 'password');
+  const opslaan = () => b.document.body.byText('start.bridge_opslaan').find(e => e.tagName === 'BUTTON').click();
+  opslaan();
+  await b.flush();
+  assert.deepStrictEqual(b.saved.accus[0].settings, { host: 'h', pin: '***', interval_s: 30, api_key: '***' });
+  input('pin').value = ' 4321 ';
+  opslaan();
+  await b.flush();
+  assert.strictEqual(b.saved.accus[0].settings.pin, 4321);
 });
 
 (async () => {

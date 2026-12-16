@@ -23,6 +23,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 - The Start tab's automatic refresh of the bridge settings no longer runs after the bridge form was touched, so typing is
   not overwritten.
+- A masked (`***`) number setting of a custom driver (a secret-looking name such as `pin`) is no longer lost on the
+  next save: the Start tab shows a masked value in a password input, never in a number input, and the server restores
+  the stored number; a retyped value is saved as a number. Masking stays fail-closed; a password is always stored as
+  text.
+- A test or search job the bridge picked up gets 45 s from the pickup (`JOB_BUSY_S`) instead of expiring 60 s after it
+  was asked for; when it does expire the dashboard says the device did not answer in time, not that the bridge is
+  silent. `GET /api/bridge/job` answers an extra `opgehaald` field (additive).
+- "Bridge last seen" also counts the bridge's configuration fetches and job polls (written at most once a minute), so a
+  healthy bridge no longer shows up to an hour old.
+- A job poll right after an expired job was purged no longer fails when the clock stepped back; the driver report is
+  written under the same lock as the other writers; the dashboard's auto-refresh survives a missing `start.js`.
 
 ## [1.2.0] - 2026-12-16
 
