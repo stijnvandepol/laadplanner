@@ -53,6 +53,45 @@ def scrub(text: str) -> str:
     return _URL.sub(_scrub_url, str(text))
 
 
+# control characters, C1 controls, zero-width and bidirectional formatting characters, line/paragraph separators
+UNSAFE = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+MAX_FOUND = 20  # devices one search may return
+
+
+def safe_text(value, limit: int) -> str:
+    """Plain text for the dashboard: an exact ``str`` only (else ''), URLs scrubbed, control and direction characters
+    replaced by a space, at most ``limit`` characters."""
+    if type(value) is not str:
+        return ''
+    return UNSAFE.sub(' ', scrub(value[: limit * 4]))[:limit].strip()
+
+
+def clean_found(raw) -> list[dict] | None:
+    """A ``discover()`` result as ``[{naam, host, info}]``: at most MAX_FOUND entries with a host, bounded plain text.
+    None stays None (the driver cannot search); anything else that is not a list raises DriverError. Exact types only
+    (``type(x) is dict``, ``dict.get``), so no method of a driver's own subclass runs here."""
+    if raw is None:
+        return None
+    if type(raw) not in (list, tuple):
+        raise DriverError('discover() must return a list')
+    out = []
+    for item in raw[: MAX_FOUND * 10]:
+        if type(item) is not dict:
+            continue
+        host = safe_text(dict.get(item, 'host'), 100)
+        if host:
+            out.append(
+                {
+                    'naam': safe_text(dict.get(item, 'naam'), 60),
+                    'host': host,
+                    'info': safe_text(dict.get(item, 'info'), 200),
+                }
+            )
+        if len(out) >= MAX_FOUND:
+            break
+    return out
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         fp.close()
@@ -131,7 +170,8 @@ class Driver:
 
     @classmethod
     def discover(cls) -> list[dict] | None:
-        """Devices of this kind found on the local network, or None when the driver cannot search."""
+        """Devices of this kind found on the local network as ``[{'naam': str, 'host': str, 'info': str}]`` (at most
+        MAX_FOUND, bounded in time), or None when the driver cannot search. Never writes to a device."""
         return None
 
 

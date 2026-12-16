@@ -8,7 +8,10 @@ The loop wakes just after every full minute: it fetches the configuration (``GET
 state file is used while the container is down), then runs a step when a new UTC quarter has started (and once at
 start-up) and a status call otherwise. Before that it re-scans the drivers folder when a file was added, removed or
 changed (name, modification time, size) and then rebuilds the devices; load errors are logged once per change.
-SIGTERM and SIGINT stop it after the cycle that is running; a live bridge then sends a 0 W hold to every battery
+Between the minute ticks it asks the container every JOB_POLL_S seconds for a job from the dashboard ("test this
+device", "search"; see jobs.py), runs it in this same thread and posts the result. A job never runs during a tick, and
+a failing poll is logged at debug level only and not repeated until the next tick. SIGTERM and SIGINT stop it after
+the cycle that is running; a live bridge then sends a 0 W hold to every battery
 whose driver keeps its last power (a crash or power loss cannot do that). Logs go to stdout; the token and device
 settings are never logged.
 """
@@ -23,9 +26,9 @@ import sys
 import threading
 import urllib.parse
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from bridge import __version__, drivers, runner
+from bridge import __version__, drivers, jobs, runner
 from bridge.drivers import custom
 from bridge.protocol import Container, ContainerError
 from bridge.state import State
@@ -36,6 +39,8 @@ DEFAULT_STATE = '/data/bridge-state.json'
 DEFAULT_DRIVERS = '/data/drivers'
 REPORT_EVERY_S = 3600  # report the catalogue at least this often, so a container that lost it heals
 TICK_MARGIN_S = 0.5  # wake this long after the full minute, so the clock has surely passed it
+JOB_POLL_S = 5  # between ticks, ask the container this often for a job from the dashboard
+JOB_PATH = '/api/v1/bridge/job'
 
 
 def _valid_config(answer) -> bool:
@@ -120,7 +125,7 @@ class Bridge:
         Only data goes over: names, roles, setting fields. A failure is logged once and retried next minute."""
         body = {
             'drivers': {
-                name: {'rol': entry['rol'], 'velden': entry['velden']}
+                name: {'rol': entry['rol'], 'velden': entry['velden'], 'zoeken': entry['zoeken']}
                 for name, entry in drivers.catalogue().items()
                 if entry['eigen']
             },
@@ -140,6 +145,31 @@ class Bridge:
             return
         self._report_error = None
         self._reported_key, self._reported_at = key, now
+
+    def poll_job(self) -> bool:
+        """Ask the container for a job, run it here (in the loop thread) and post the result. False when the container
+        could not be asked: the loop then waits for the next tick. Failures are logged at debug level only."""
+        try:
+            answer = self.container.get(JOB_PATH)
+        except Exception as e:  # noqa: BLE001 - an older or unreachable container: quiet, the next tick goes on
+            log.debug('no job fetched: %s', e)
+            return False
+        job = answer.get('job') if isinstance(answer, dict) else None
+        if not isinstance(job, dict) or not isinstance(job.get('id'), str):
+            return True
+        result = jobs.run(job, drivers.registry())
+        body = {'id': job['id'], 'ok': result['ok']}
+        if result['ok']:
+            body['resultaat'] = {k: v for k, v in result.items() if k != 'ok'}
+        else:
+            body['fout'] = result['fout']
+        name = job.get('driver') if isinstance(job.get('driver'), str) else '?'
+        log.info('job %s for driver %s: %s', job.get('soort'), name[:40], 'done' if result['ok'] else 'failed')
+        try:
+            self.container.post(JOB_PATH, body)
+        except Exception as e:  # noqa: BLE001
+            log.debug('job result not posted: %s', e)
+        return True
 
     def _changed_drivers(self, reg: dict) -> set:
         return {n for n in set(self._built_reg) | set(reg) if self._built_reg.get(n) is not reg.get(n)}
@@ -256,10 +286,28 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _poll(bridge) -> bool:
+    try:
+        return bridge.poll_job() is not False
+    except Exception as e:  # noqa: BLE001 - never stops the loop
+        log.debug('job poll failed: %s', type(e).__name__)
+        return False
+
+
 def run(bridge: Bridge, wait: Callable[[float], bool], clock: Callable[[], datetime] = _now) -> None:
-    """Tick at start and after every full minute until ``wait`` returns True (stop requested)."""
+    """Tick at start and after every full minute until ``wait`` returns True (stop requested); in between, poll for a
+    job every JOB_POLL_S seconds. The time of the next tick is fixed when a tick ends, so a long job delays that tick
+    by at most its own duration and never skips it."""
     bridge.tick(clock())
-    while not wait(seconds_to_next_tick(clock())):
+    while True:
+        now = clock()
+        due = now + timedelta(seconds=seconds_to_next_tick(now))
+        polling = True
+        while (left := (due - clock()).total_seconds()) > 0:
+            if wait(min(JOB_POLL_S, left) if polling else left):
+                return
+            if clock() < due and polling:
+                polling = _poll(bridge)
         bridge.tick(clock())
 
 

@@ -47,7 +47,8 @@ class Report(Fixture):
         self.assertEqual(sorted(body), ['drivers', 'fouten', 'versie'])
         self.assertEqual(body['versie'], '9.9')
         self.assertEqual(sorted(body['drivers']), ['my_bat'])
-        self.assertEqual(sorted(body['drivers']['my_bat']), ['rol', 'velden'])
+        self.assertEqual(sorted(body['drivers']['my_bat']), ['rol', 'velden', 'zoeken'])
+        self.assertIs(body['drivers']['my_bat']['zoeken'], False)
         self.assertEqual(body['fouten'][0]['bestand'], 'broken.py')
 
     def test_only_again_when_changed(self):

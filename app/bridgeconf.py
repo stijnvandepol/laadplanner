@@ -10,13 +10,13 @@ import math
 import re
 from typing import Any
 
-from bridge.drivers import MAX_WATT, REGISTRY, ROLES, DriverError
+from bridge.drivers import MAX_FOUND, MAX_WATT, READ_KEYS, REGISTRY, ROLES, Driver, DriverError, scrub
 
 MASK = '***'
 MAX_ITEMS = 8
 MAX_KEY = 40
 MAX_VALUE = 1000
-NAME = re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
+NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,29}')  # used with fullmatch
 SLOT_ROLE = {'meter': 'meter', 'zon': 'solar', 'accus': 'battery'}
 
 # Limits on the catalogue of custom drivers the bridge reports. It is untrusted input: the container only stores and
@@ -39,8 +39,12 @@ class Invalid(ValueError):
     """Input that cannot be used; the message is shown to the user (Dutch)."""
 
 
+def _searches(cls) -> bool:
+    return getattr(cls.discover, '__func__', None) is not Driver.discover.__func__
+
+
 def catalogue(source: Any = None) -> dict[str, dict]:
-    """Built-in drivers plus the custom ones the bridge reported: {name: {rol, verified, eigen, velden}}.
+    """Built-in drivers plus the custom ones the bridge reported: {name: {rol, verified, eigen, velden, zoeken}}.
     ``source`` is the stored custom part (``{name: entry}``), or a database connection to read it from. A built-in
     wins a name; a custom entry is never verified."""
     custom = source
@@ -54,17 +58,21 @@ def catalogue(source: Any = None) -> dict[str, dict]:
             if isinstance(name, str) and isinstance(entry, dict) and isinstance(entry.get('velden'), list):
                 out[name] = {
                     'rol': entry.get('rol'),
-                    'velden': entry['velden'],
+                    'velden': entry.get('velden'),
                     'verified': False,
                     'eigen': True,
+                    'zoeken': entry.get('zoeken') is True,
                 }
     for name, cls in REGISTRY.items():
-        out[name] = {'rol': cls.ROLE, 'velden': cls.describe(), 'verified': bool(cls.TESTED), 'eigen': False}
+        out[name] = {'rol': cls.ROLE, 'velden': cls.describe(), 'verified': bool(cls.TESTED), 'eigen': False,
+                     'zoeken': _searches(cls)}
     return dict(sorted(out.items()))
 
 
-CONTROL = re.compile(r'[\x00-\x1f\x7f]')
-SECRET_KEY = re.compile(r'pass|secret|token|key|auth', re.I)  # a custom driver's key that looks secret is masked
+# control characters, C1 controls, zero-width and bidirectional formatting characters, line/paragraph separators
+CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+# a custom driver's key that looks secret is masked (over-masking, e.g. 'mapping' for 'pin', is the safe side)
+SECRET_KEY = re.compile(r'pass|secret|token|key|auth|pwd|psk|cred|pin|login|bearer', re.I)
 
 
 def _check_driver(name: Any, entry: Any) -> dict:
@@ -104,7 +112,10 @@ def _check_driver(name: Any, entry: Any) -> dict:
         if not isinstance(label, str) or not 0 < len(label) <= MAX_LABEL or CONTROL.search(label):
             raise Invalid(f'label van {key} klopt niet')
         fields.append({'key': key, 'label': label, 'kind': kind, 'default': default, 'required': required})
-    return {'rol': entry['rol'], 'velden': fields, 'verified': False, 'eigen': True}
+    searches = entry.get('zoeken', False)
+    if not isinstance(searches, bool):
+        raise Invalid('zoeken moet true of false zijn')
+    return {'rol': entry['rol'], 'velden': fields, 'verified': False, 'eigen': True, 'zoeken': searches}
 
 
 def _clean_text(value: Any, limit: int) -> str | None:
@@ -115,7 +126,7 @@ def _clean_text(value: Any, limit: int) -> str | None:
 
 def check_report(body: Any) -> dict:
     """The catalogue reported by the bridge, checked and normalised: {'drivers': {name: {rol, velden, verified,
-    eigen}}, 'fouten': [{bestand, fout}]}. Nothing of it is trusted (sizes, names, kinds). Only a malformed body
+    eigen, zoeken}}, 'fouten': [{bestand, fout}]}. Nothing of it is trusted (sizes, names, kinds). Only a malformed body
     raises Invalid; a driver that does not pass is left out and listed in 'fouten' with the reason, so one bad
     driver does not hide the others."""
     if not isinstance(body, dict) or not isinstance(body.get('drivers'), dict):
@@ -204,7 +215,7 @@ def _driver(item: Any, slot: str, where: str, cat: dict[str, dict]) -> tuple[str
 
 def _name(item: dict, default: str, where: str) -> str:
     name = item.get('naam', default)
-    if not isinstance(name, str) or not NAME.match(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name):
         raise Invalid(f'{where}: naam moet kleine letters, cijfers en streepjes zijn')
     return name
 
@@ -218,13 +229,7 @@ def clean(payload: dict, battery_names: list[str], custom: Any = None, stored: d
     stored = stored if isinstance(stored, dict) else {}
 
     def secret(item: dict, slot: str, name: str, driver: str, values: dict) -> dict:
-        old = [stored.get('meter')] if slot == 'meter' else [x for x in stored.get(slot) or [] if isinstance(x, dict)]
-        old = [
-            x
-            for x in old
-            if isinstance(x, dict) and x.get('driver') == driver and (slot == 'meter' or x.get('naam') == name)
-        ]
-        before = set(old[0].get('geheim') or []) if old and isinstance(old[0].get('geheim'), list) else set()
+        before = _was_secret(stored, slot, name, driver)
         keys = sorted(k for k in values if k in _secret_keys(driver, cat) or k in before)
         return {'geheim': keys} if keys else {}
     meter = payload.get('meter')
@@ -274,6 +279,18 @@ def clean(payload: dict, battery_names: list[str], custom: Any = None, stored: d
         if len({x['naam'] for x in items}) != len(items):
             raise Invalid(f'{label}: elke naam kan maar één keer voorkomen')
     return {'meter': meter, 'zon': solar, 'accus': batteries}
+
+
+def _was_secret(stored: dict | None, slot: str, name: str | None, driver: str) -> set[str]:
+    """The ``geheim`` keys saved before for the same slot, name (not for the meter) and driver."""
+    stored = stored if isinstance(stored, dict) else {}
+    old = [stored.get('meter')] if slot == 'meter' else [x for x in stored.get(slot) or [] if isinstance(x, dict)]
+    old = [
+        x
+        for x in old
+        if isinstance(x, dict) and x.get('driver') == driver and (slot == 'meter' or x.get('naam') == name)
+    ]
+    return set(old[0].get('geheim') or []) if old and isinstance(old[0].get('geheim'), list) else set()
 
 
 def _secret_keys(driver: str, cat: dict[str, dict]) -> set[str]:
@@ -347,3 +364,106 @@ def restore_masked(payload: dict, stored: dict | None) -> dict:
         if isinstance(payload.get(slot), list):
             out[slot] = [fix(slot, x) for x in payload[slot]]
     return out
+
+
+# ---------- jobs: "test this device" and "search", run by the bridge ----------
+
+JOB_KINDS = ('test', 'zoek')
+MAX_MS = 600_000
+MAX_READING = 1e9
+
+
+def job_request(payload: Any, stored: dict | None, custom: Any = None) -> dict:
+    """A job from the dashboard, checked: {'soort', 'driver', 'slot', 'settings', 'verberg'}. A test is validated as
+    ``clean`` validates a device of that slot (role, settings, a built-in's own checks); a '***' is restored from the
+    stored config of the same slot, name and driver, so the dashboard never needs a password. ``verberg`` are the
+    setting values that may be secret (fail closed, as ``settings_for_dashboard`` masks), to blank them in the result
+    text. Raises Invalid (Dutch)."""
+    if not isinstance(payload, dict) or payload.get('soort') not in JOB_KINDS:
+        raise Invalid('Onbekende taak: soort moet test of zoek zijn')
+    cat = catalogue(custom)
+    driver = payload.get('driver')
+    if payload['soort'] == 'zoek':
+        if not isinstance(driver, str) or driver not in cat:
+            raise Invalid('Zoeken: onbekende driver')
+        if not cat[driver].get('zoeken'):
+            raise Invalid(f'Zoeken: driver {driver} kan niet naar apparaten zoeken')
+        return {'soort': 'zoek', 'driver': driver, 'slot': None, 'settings': {}, 'verberg': []}
+    slot = payload.get('slot')
+    if slot not in SLOT_ROLE:
+        raise Invalid('Test: slot moet meter, zon of accus zijn')
+    name = payload.get('naam')
+    if name is not None and (not isinstance(name, str) or not NAME.fullmatch(name)):
+        raise Invalid('Test: naam moet kleine letters, cijfers en streepjes zijn')
+    item = {'driver': driver, 'settings': payload.get('settings') if payload.get('settings') is not None else {}}
+    if name is not None:
+        item['naam'] = name
+    wrapped = {'meter': item} if slot == 'meter' else {slot: [item]}
+    restored = restore_masked(wrapped, stored)
+    item = restored['meter'] if slot == 'meter' else restored[slot][0]
+    driver, values = _driver(item, slot, 'Test', cat)
+    known = _fields(driver, cat)
+    hide = _secret_keys(driver, cat) | _was_secret(stored, slot, name, driver)
+    verberg = sorted(
+        {str(v) for k, v in values.items() if k not in known or k in hide or SECRET_KEY.search(k)} - {''},
+        key=len,
+        reverse=True,
+    )
+    return {'soort': 'test', 'driver': driver, 'slot': slot, 'settings': values, 'verberg': verberg}
+
+
+def _number(value: Any):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value if abs(value) <= MAX_READING else None
+
+
+def _job_text(value: Any, limit: int, verberg: list[str]) -> str:
+    """Untrusted text from the bridge for the dashboard: URLs scrubbed, control characters removed, possible secrets
+    replaced by '***', bounded."""
+    text = scrub(_clean_text(value, limit * 4) or '')
+    for secret in verberg:
+        text = text.replace(secret, MASK)
+    return CONTROL.sub(' ', text)[:limit].strip()
+
+
+def check_job_result(job: dict, body: Any) -> dict:
+    """The result the bridge posted, filtered for the dashboard: {'ok': True, 'lezing': {key: number|None}, 'ms'}
+    (test; only the read keys of the slot's role), {'ok': True, 'gevonden': [{naam, host, info}], 'ms'} (search) or
+    {'ok': False, 'fout': text}. Nothing of it is trusted; texts are scrubbed and have possible secrets blanked."""
+    verberg = [v for v in job.get('verberg') or [] if isinstance(v, str) and v]
+    if body.get('ok') is not True:
+        return {'ok': False, 'fout': _job_text(body.get('fout'), MAX_ERROR_TEXT, verberg) or 'onbekende fout'}
+    res = body.get('resultaat')
+    if not isinstance(res, dict):
+        return {'ok': False, 'fout': 'de bridge gaf geen resultaat'}
+    ms = res.get('ms')
+    ms = ms if isinstance(ms, int) and not isinstance(ms, bool) and 0 <= ms <= MAX_MS else None
+    if job.get('soort') == 'test':
+        reading = res.get('lezing')
+        if not isinstance(reading, dict):
+            return {'ok': False, 'fout': 'de bridge gaf geen meting'}
+        out = {}
+        for key in READ_KEYS[SLOT_ROLE[job['slot']]]:
+            value = reading.get(key)
+            if key == 'phases_a':
+                out[key] = [_number(x) for x in value[:3]] if isinstance(value, list) else None
+            else:
+                out[key] = _number(value)
+        return {'ok': True, 'lezing': out, 'ms': ms}
+    found = res.get('gevonden')
+    if not isinstance(found, list):
+        return {'ok': False, 'fout': 'de bridge gaf geen lijst met apparaten'}
+    devices = []
+    for item in found[: MAX_FOUND * 10]:
+        if not isinstance(item, dict):
+            continue
+        host = _job_text(item.get('host'), 100, verberg)
+        if host:
+            devices.append({'naam': _job_text(item.get('naam'), 60, verberg), 'host': host,
+                            'info': _job_text(item.get('info'), 200, verberg)})
+        if len(devices) >= MAX_FOUND:
+            break
+    return {'ok': True, 'gevonden': devices, 'ms': ms}

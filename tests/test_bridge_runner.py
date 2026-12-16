@@ -619,16 +619,19 @@ class Loop(Base):
             def tick(self, now):
                 ticks.append(now)
 
+            def poll_job(self):
+                return False  # no container: wait for the next tick (job polling is tested in test_bridge_jobs)
+
         def wait(seconds):
             waits.append(seconds)
             clock[0] += timedelta(seconds=seconds)
-            if len(waits) == 3:
+            if len(waits) == 4:
                 stop.set()
             return stop.is_set()
 
         entry.run(Fake(), wait, lambda: clock[0])
-        self.assertEqual(len(ticks), 3)
-        self.assertEqual(waits[0], 55.5)
+        self.assertEqual(len(ticks), 2)
+        self.assertEqual(waits[:2], [entry.JOB_POLL_S, 55.5 - entry.JOB_POLL_S])
 
     def test_main_needs_url_and_token_and_never_logs_the_token(self):
         out = io.StringIO()

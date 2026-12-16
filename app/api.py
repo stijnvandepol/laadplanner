@@ -1,9 +1,11 @@
 """What the dashboard reads: one function per /api/... path, returning plain dicts."""
 
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -502,3 +504,84 @@ def api_bridge_drivers(p):
     with db() as con:
         kv_zet(con, 'bridge_drivers', {'t': datetime.now(timezone.utc).isoformat(timespec='seconds'), **checked})
     return {'ok': True}
+
+
+# ---------------------------------------------------------------------
+# Bridge jobs: "test this device" and "search", one job slot (kv bridge_job)
+# ---------------------------------------------------------------------
+JOB_TTL_S = 60      # a job that is not done this long after it was asked for is 'verlopen' (the bridge did not answer)
+
+
+def _job(con):
+    job = kv_lees(con, 'bridge_job')[0]
+    return job if isinstance(job, dict) and isinstance(job.get('id'), str) else None
+
+
+def _job_state(job, nu):
+    if job['staat'] != 'klaar' and nu - job.get('t', 0) > JOB_TTL_S:
+        return 'verlopen'
+    return job['staat']
+
+
+def _same_id(job, job_id):
+    return job is not None and isinstance(job_id, str) and hmac.compare_digest(job['id'].encode(), job_id.encode())
+
+
+def api_bridge_job_zet(p, nu=None):
+    """From the dashboard: a new job; it replaces the one before. Settings are checked like a saved device and a
+    '***' is restored from the stored config. The answer is only the (unguessable) id."""
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        stored = kv_lees(con, 'bridge_config')[0]
+        reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
+        try:
+            job = bridgeconf.job_request(p, stored, reported)
+        except bridgeconf.Invalid as e:
+            raise control.BadRequest(str(e)) from e
+        job.update(id=secrets.token_urlsafe(18), t=nu, staat='wacht', resultaat=None)
+        kv_zet(con, 'bridge_job', job)
+    return {'id': job['id']}
+
+
+def api_bridge_job(job_id, nu=None):
+    """For the dashboard: the state of a job and its filtered result; never its settings. An unknown or replaced id
+    reads as 'verlopen', so the page stops waiting."""
+    nu = time.time() if nu is None else nu
+    with db() as con:
+        job = _job(con)
+    if not _same_id(job, job_id):
+        return {'staat': 'verlopen', 'soort': None, 'resultaat': None}
+    staat = _job_state(job, nu)
+    return {'staat': staat, 'soort': job.get('soort'), 'resultaat': job.get('resultaat') if staat == 'klaar' else None}
+
+
+def api_bridge_job_haal(nu=None):
+    """For the bridge (bearer token): the waiting job, once; it becomes 'bezig' and its settings leave the database.
+    An expired job drops its settings and secrets."""
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        job = _job(con)
+        if job is None or job['staat'] != 'wacht' or _job_state(job, nu) == 'verlopen':
+            if job is not None and _job_state(job, nu) == 'verlopen' and ('settings' in job or job.get('verberg')):
+                kv_zet(con, 'bridge_job', {k: v for k, v in job.items() if k not in ('settings', 'verberg')})
+            return {'job': None}
+        out = {k: job[k] for k in ('id', 'soort', 'driver', 'slot', 'settings')}
+        job = {k: v for k, v in job.items() if k != 'settings'}
+        kv_zet(con, 'bridge_job', {**job, 'staat': 'bezig'})
+    return {'job': out}
+
+
+def api_bridge_job_resultaat(p, nu=None):
+    """From the bridge (bearer token): the result of the job it fetched. Ignored (bewaard False) for another id, a job
+    not fetched, already done or expired. Raises bridgeconf.Invalid for a body that cannot be used."""
+    if not isinstance(p, dict) or not isinstance(p.get('id'), str) or not isinstance(p.get('ok'), bool):
+        raise bridgeconf.Invalid('resultaat klopt niet: id en ok zijn nodig')
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        job = _job(con)
+        if not _same_id(job, p['id']) or job['staat'] != 'bezig' or _job_state(job, nu) == 'verlopen':
+            return {'ok': True, 'bewaard': False}
+        resultaat = bridgeconf.check_job_result(job, p)
+        job = {k: v for k, v in job.items() if k not in ('settings', 'verberg')}
+        kv_zet(con, 'bridge_job', {**job, 'staat': 'klaar', 'resultaat': resultaat})
+    return {'ok': True, 'bewaard': True}

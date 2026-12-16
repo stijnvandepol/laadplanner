@@ -22,18 +22,30 @@ Check both with a small power on the real device before trusting them.
 
 Replies are accepted only when ``id`` equals the request id and they come from
 the configured host (and port), so two batteries on one LAN never swap data.
+
+``discover()`` broadcasts ``Marstek.GetDevice`` (section 2 of the document) and
+lists the batteries that answer within DISCOVER_S seconds. Also NOT VERIFIED ON
+HARDWARE.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import random
 import socket
 import time
 
-from . import TIMEOUT_S, Driver, DriverError, field, number, to_watt
+from . import MAX_FOUND, TIMEOUT_S, Driver, DriverError, clean_found, field, number, to_watt
 
 COMMAND_SECONDS = 960  # passive command lifetime; same as the Homey script
+BROADCAST = '255.255.255.255'  # where discover() asks (module constants so a test can point them at 127.0.0.1)
+DISCOVER_PORT = 30000
+DISCOVER_S = 3.0
+
+
+def _valid_host(host: str) -> bool:
+    return bool(host) and not any(c in host for c in '/?#@') and not any(c.isspace() for c in host)
 
 
 class MarstekUdp(Driver):
@@ -43,7 +55,7 @@ class MarstekUdp(Driver):
     def __init__(self, settings: dict):
         super().__init__(settings)
         self.host = str(self.settings.get('host') or '').strip()
-        if not self.host or any(c in self.host for c in '/?#@') or any(c.isspace() for c in self.host):
+        if not _valid_host(self.host):
             raise DriverError('marstek_udp needs a host (address or name, no path)')
         try:
             self.port = int(self.settings.get('port') or 30000)
@@ -60,6 +72,37 @@ class MarstekUdp(Driver):
             field('port', 'UDP port (Local API)', 'number', 30000, False),
             field('local_port', 'Local UDP port to listen on (0 = any)', 'number', 0, False),
         ]
+
+    @classmethod
+    def discover(cls) -> list[dict]:
+        """Marstek batteries on the local network: one UDP broadcast of ``Marstek.GetDevice`` to port 30000, replies
+        collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: ``result.ip`` (the source address
+        when that is not a valid IP), ``device``, ``ver`` and ``wifi_name``. Not verified on hardware (TESTED stays
+        False). A socket, bind or send error gives an empty list; garbage and replies for another id are ignored."""
+        request_id = random.randrange(1, 2**31)
+        payload = json.dumps({'id': request_id, 'method': 'Marstek.GetDevice', 'params': {'ble_mac': '0'}}).encode()
+        found: dict[str, dict] = {}
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sock.bind(('', 0))
+                sock.sendto(payload, (BROADCAST, DISCOVER_PORT))
+                deadline = time.monotonic() + DISCOVER_S
+                while len(found) < MAX_FOUND:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    sock.settimeout(left)
+                    try:
+                        raw, addr = sock.recvfrom(65535)
+                    except TimeoutError:
+                        break
+                    entry = _device(raw, addr, request_id)
+                    if entry is not None:
+                        found.setdefault(entry['host'], entry)
+        except OSError:
+            pass  # no network, no broadcast allowed: nothing found
+        return clean_found(list(found.values()))
 
     def _call(self, method: str, params: dict) -> dict:
         """One request/response; replies with another id or source are ignored."""
@@ -124,3 +167,29 @@ class MarstekUdp(Driver):
         result = self._call('ES.SetMode', {'id': 0, 'config': cfg})
         if result.get('set_result') is not True:
             raise DriverError('battery did not accept the power command')
+
+
+def _device(raw: bytes, addr, request_id: int) -> dict | None:
+    """One ``Marstek.GetDevice`` reply as ``{naam, host, info}``, or None for garbage or another request."""
+    try:
+        reply = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        return None
+    if not isinstance(reply, dict) or reply.get('id') != request_id or not isinstance(reply.get('result'), dict):
+        return None
+    result = reply['result']
+    host = result.get('ip')
+    try:
+        host = str(ipaddress.ip_address(host)) if isinstance(host, str) else None
+    except ValueError:
+        host = None
+    host = host or str(addr[0])
+    if not _valid_host(host):
+        return None
+    parts = []
+    if isinstance(result.get('ver'), (str, int)) and not isinstance(result.get('ver'), bool):
+        parts.append(f'firmware {result["ver"]}')
+    if isinstance(result.get('wifi_name'), str) and result['wifi_name']:
+        parts.append(f'wifi {result["wifi_name"]}')
+    device = result.get('device')
+    return {'naam': device if isinstance(device, str) else 'Marstek', 'host': host, 'info': ', '.join(parts)}

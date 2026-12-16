@@ -1,5 +1,6 @@
 """The reported catalogue of custom drivers: stored and validated as untrusted data in the container, used to
-validate and mask the bridge configuration. (The jobs routes are added to this file later.)"""
+validate and mask the bridge configuration; and the job slot ("test this device", "search"): one job, replaced by a
+new request, expired after 60 s, settings restored server-side and never shown, results filtered and scrubbed."""
 
 import base64
 import http.client
@@ -13,10 +14,12 @@ import unittest.mock
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import api  # noqa: E402
 import bridgeconf  # noqa: E402
 import conf  # noqa: E402
 import server  # noqa: E402
 import storage  # noqa: E402
+from planner import control  # noqa: E402
 
 NAMES = ['accu-1', 'accu-2']
 CONFIG_BUILTIN = {'meter': {'driver': 'homewizard_p1', 'settings': {'host': '192.0.2.10'}}}
@@ -256,7 +259,7 @@ class Http(unittest.TestCase):
 
     def setUp(self):
         with storage.db() as con:
-            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers')")
+            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job')")
         patch = unittest.mock.patch.object(conf, 'WACHTWOORD', 'geheim')
         patch.start()
         self.addCleanup(patch.stop)
@@ -377,6 +380,348 @@ class Http(unittest.TestCase):
         self.assertIn('my_bat', answer['fout'])
         self.assertEqual(self.save({'accus': []})[0], 200)  # removing it works
         self.assertEqual(self.view()['config']['accus'], [])
+
+    # ---------- jobs over HTTP ----------
+
+    def test_job_routes_need_the_right_credentials(self):
+        job = {'soort': 'zoek', 'driver': 'marstek_udp'}
+        self.assertEqual(self.call('POST', '/api/bridge/job', job)[0], 401)
+        self.assertEqual(self.call('POST', '/api/bridge/job', job, password='geheim')[0], 403)  # no X-Laadplanner
+        self.assertEqual(self.call('POST', '/api/bridge/job', job, token=True, dashboard=True)[0], 401)
+        self.assertEqual(self.call('GET', '/api/bridge/job?id=x')[0], 401)
+        self.assertEqual(self.call('GET', '/api/v1/bridge/job')[0], 401)
+        self.assertEqual(self.call('GET', '/api/v1/bridge/job', password='geheim')[0], 401)
+        self.assertEqual(self.call('POST', '/api/v1/bridge/job', {'id': 'x', 'ok': True})[0], 401)
+        self.assertEqual(self.call('POST', '/api/v1/bridge/job', {'id': 'x', 'ok': True}, password='geheim')[0], 401)
+        with storage.db() as con:
+            self.assertIsNone(storage.kv_lees(con, 'bridge_job')[0])
+
+    def test_job_lifecycle_over_http_never_shows_the_secret(self):
+        self.post_report(report())
+        self.save(self.ACCU)
+        body = {
+            'soort': 'test',
+            'slot': 'accus',
+            'driver': 'my_bat',
+            'naam': 'accu-1',
+            'settings': {'host': 'h', 'secret': '***'},
+        }
+        status, answer = self.call('POST', '/api/bridge/job', body, password='geheim', dashboard=True)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(sorted(answer), ['id'])
+        job_id = answer['id']
+        _, seen = self.call('GET', f'/api/bridge/job?id={job_id}', password='geheim')
+        self.assertEqual(seen, {'staat': 'wacht', 'soort': 'test', 'resultaat': None})
+        _, fetched = self.call('GET', '/api/v1/bridge/job', token=True)
+        self.assertEqual(fetched['job']['settings'], {'host': 'h', 'secret': 'pw'})
+        self.assertEqual(fetched['job']['slot'], 'accus')
+        result = {'id': job_id, 'ok': False, 'fout': 'login pw failed at http://h/x?token=abc'}
+        self.assertEqual(self.call('POST', '/api/v1/bridge/job', result, token=True)[0], 200)
+        _, seen = self.call('GET', f'/api/bridge/job?id={job_id}', password='geheim')
+        self.assertEqual(seen['staat'], 'klaar')
+        self.assertFalse(seen['resultaat']['ok'])
+        self.assertNotIn('pw', json.dumps(seen))
+        self.assertNotIn('token', json.dumps(seen))
+        self.assertEqual(self.call('POST', '/api/v1/bridge/job', {'id': 5}, token=True)[0], 400)
+
+    def test_bad_job_request_is_a_400(self):
+        status, answer = self.call('POST', '/api/bridge/job', {'soort': 'x'}, password='geheim', dashboard=True)
+        self.assertEqual(status, 400, answer)
+        self.assertIn('fout', answer)
+
+
+T0 = 1_800_000_000.0
+METER = {'soort': 'test', 'slot': 'meter', 'driver': 'homewizard_p1', 'settings': {'host': '192.0.2.10'}}
+
+
+class Jobs(unittest.TestCase):
+    """The job functions of api.py with an explicit clock (``nu``)."""
+
+    @classmethod
+    def setUpClass(cls):
+        storage.init_db()
+
+    def setUp(self):
+        with storage.db() as con:
+            con.execute("DELETE FROM kv WHERE k IN ('bridge_config', 'bridge_drivers', 'bridge_job')")
+
+    def put(self, key, value):
+        with storage.db() as con:
+            storage.kv_zet(con, key, value)
+
+    def stored_job(self):
+        with storage.db() as con:
+            return storage.kv_lees(con, 'bridge_job')[0]
+
+    def create(self, body=METER, nu=T0):
+        return api.api_bridge_job_zet(body, nu=nu)['id']
+
+    def custom_config(self):
+        self.put('bridge_drivers', {'t': 'x', **bridgeconf.check_report(report())})
+        cfg = bridgeconf.clean(
+            {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': {'host': 'h', 'secret': 'hunter2'}}]},
+            NAMES,
+            stored(report()),
+        )
+        self.put('bridge_config', cfg)
+
+    def test_lifecycle(self):
+        job_id = self.create()
+        self.assertGreaterEqual(len(job_id), 20)  # secrets.token_urlsafe
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 1), {'staat': 'wacht', 'soort': 'test', 'resultaat': None})
+        job = api.api_bridge_job_haal(nu=T0 + 2)['job']
+        self.assertEqual(
+            job,
+            {
+                'id': job_id,
+                'soort': 'test',
+                'driver': 'homewizard_p1',
+                'slot': 'meter',
+                'settings': {'host': '192.0.2.10'},
+            },
+        )
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 3)['staat'], 'bezig')
+        self.assertIsNone(api.api_bridge_job_haal(nu=T0 + 3)['job'])  # handed out once
+        self.assertNotIn('settings', self.stored_job())  # gone from the database once the bridge has it
+        result = {'id': job_id, 'ok': True, 'resultaat': {'lezing': {'net_w': 250, 'phases_a': [1, 2, 3]}, 'ms': 40}}
+        self.assertEqual(api.api_bridge_job_resultaat(result, nu=T0 + 4), {'ok': True, 'bewaard': True})
+        seen = api.api_bridge_job(job_id, nu=T0 + 5)
+        self.assertEqual(seen['staat'], 'klaar')
+        self.assertEqual(
+            seen['resultaat'],
+            {
+                'ok': True,
+                'ms': 40,
+                'lezing': {'net_w': 250, 'phases_a': [1, 2, 3], 'import_kwh': None, 'export_kwh': None},
+            },
+        )
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 500)['staat'], 'klaar')  # a result stays
+
+    def test_new_request_replaces_an_unfinished_job(self):
+        first = self.create()
+        api.api_bridge_job_haal(nu=T0 + 1)
+        second = self.create({'soort': 'zoek', 'driver': 'marstek_udp'}, nu=T0 + 2)
+        self.assertNotEqual(first, second)
+        self.assertEqual(api.api_bridge_job(first, nu=T0 + 3)['staat'], 'verlopen')  # the dashboard stops waiting
+        self.assertFalse(api.api_bridge_job_resultaat({'id': first, 'ok': False, 'fout': 'x'}, nu=T0 + 3)['bewaard'])
+        job = api.api_bridge_job_haal(nu=T0 + 4)['job']
+        self.assertEqual((job['id'], job['soort'], job['driver'], job['settings']), (second, 'zoek', 'marstek_udp', {}))
+
+    def test_expiry(self):
+        job_id = self.create()
+        self.assertEqual(api.api_bridge_job(job_id, nu=T0 + 61)['staat'], 'verlopen')
+        self.assertIsNone(api.api_bridge_job_haal(nu=T0 + 61)['job'])
+        self.assertNotIn('settings', self.stored_job())  # an expired job drops its settings
+        other = self.create(nu=T0 + 100)
+        api.api_bridge_job_haal(nu=T0 + 101)
+        late = {'id': other, 'ok': True, 'resultaat': {'lezing': {}, 'ms': 1}}
+        self.assertFalse(api.api_bridge_job_resultaat(late, nu=T0 + 170)['bewaard'])
+        self.assertEqual(api.api_bridge_job(other, nu=T0 + 170)['staat'], 'verlopen')
+
+    def test_wrong_id_and_second_result_are_ignored(self):
+        job_id = self.create()
+        early = {'id': job_id, 'ok': True, 'resultaat': {'lezing': {'net_w': 1}, 'ms': 1}}
+        self.assertFalse(api.api_bridge_job_resultaat(early, nu=T0 + 1)['bewaard'])  # not fetched yet
+        api.api_bridge_job_haal(nu=T0 + 1)
+        self.assertFalse(api.api_bridge_job_resultaat({**early, 'id': 'other'}, nu=T0 + 2)['bewaard'])
+        self.assertTrue(api.api_bridge_job_resultaat(early, nu=T0 + 2)['bewaard'])
+        again = {'id': job_id, 'ok': False, 'fout': 'second'}
+        self.assertFalse(api.api_bridge_job_resultaat(again, nu=T0 + 3)['bewaard'])
+        self.assertTrue(api.api_bridge_job(job_id, nu=T0 + 4)['resultaat']['ok'])
+        self.assertEqual(api.api_bridge_job('nope', nu=T0 + 4), {'staat': 'verlopen', 'soort': None, 'resultaat': None})
+        for bad in ({}, {'id': job_id}, {'id': 5, 'ok': True}, {'id': job_id, 'ok': 'yes'}, []):
+            with self.subTest(bad=bad), self.assertRaises(bridgeconf.Invalid):
+                api.api_bridge_job_resultaat(bad, nu=T0 + 4)
+
+    def test_result_is_filtered(self):
+        self.create()
+        job_id = api.api_bridge_job_haal(nu=T0)['job']['id']
+        lezing = {
+            'net_w': float('nan'),
+            'phases_a': [1, 'x', float('inf'), 4],
+            'import_kwh': 'lots',
+            'export_kwh': 1e300,
+            'extra': 5,
+            'soc': 50,
+        }
+        api.api_bridge_job_resultaat(
+            {'id': job_id, 'ok': True, 'resultaat': {'lezing': lezing, 'ms': 'slow', 'secret': 'x'}}, nu=T0 + 1
+        )
+        seen = api.api_bridge_job(job_id, nu=T0 + 2)['resultaat']
+        self.assertEqual(
+            seen,
+            {
+                'ok': True,
+                'ms': None,
+                'lezing': {'net_w': None, 'phases_a': [1, None, None], 'import_kwh': None, 'export_kwh': None},
+            },
+        )
+        json.dumps(seen, allow_nan=False)
+
+    def test_bad_result_shapes_become_an_error(self):
+        for resultaat in (None, 'x', {'lezing': 'x'}, {'gevonden': []}):
+            with self.subTest(resultaat=resultaat):
+                job_id = self.create()
+                api.api_bridge_job_haal(nu=T0)
+                api.api_bridge_job_resultaat({'id': job_id, 'ok': True, 'resultaat': resultaat}, nu=T0 + 1)
+                seen = api.api_bridge_job(job_id, nu=T0 + 1)['resultaat']
+                self.assertFalse(seen['ok'])
+                self.assertIsInstance(seen['fout'], str)
+
+    def test_search_result_is_bounded_scrubbed_and_cleaned(self):
+        job_id = self.create({'soort': 'zoek', 'driver': 'marstek_udp'})
+        api.api_bridge_job_haal(nu=T0)
+        found = [
+            {'naam': 'n' * 500, 'host': '192.0.2.1\u202e', 'info': 'see http://u:pw@h/x?token=abc', 'x': 1},
+            'junk',
+            {'naam': 'no host'},
+        ] + [{'naam': f'b{i}', 'host': f'192.0.2.{i}'} for i in range(30)]
+        api.api_bridge_job_resultaat(
+            {'id': job_id, 'ok': True, 'resultaat': {'gevonden': found, 'ms': 3000}}, nu=T0 + 1
+        )
+        seen = api.api_bridge_job(job_id, nu=T0 + 2)['resultaat']
+        self.assertTrue(seen['ok'])
+        self.assertEqual(len(seen['gevonden']), 20)
+        first = seen['gevonden'][0]
+        self.assertEqual(sorted(first), ['host', 'info', 'naam'])
+        self.assertLessEqual(len(first['naam']), 60)
+        self.assertEqual(first['host'], '192.0.2.1')
+        self.assertNotIn('token', first['info'])
+        self.assertNotIn('pw', first['info'])
+
+    def test_masked_secret_is_restored_and_never_shown(self):
+        self.custom_config()
+        body = {
+            'soort': 'test',
+            'slot': 'accus',
+            'driver': 'my_bat',
+            'naam': 'accu-1',
+            'settings': {'host': 'other', 'secret': '***'},
+        }
+        job_id = api.api_bridge_job_zet(body, nu=T0)['id']
+        self.assertNotIn('hunter2', json.dumps(api.api_bridge_job(job_id, nu=T0)))
+        job = api.api_bridge_job_haal(nu=T0 + 1)['job']
+        self.assertEqual(job['settings'], {'host': 'other', 'secret': 'hunter2'})
+        self.assertNotIn('hunter2', json.dumps(self.stored_job().get('settings')))
+        fout = 'login hunter2 refused at http://h/x?token=abc'
+        api.api_bridge_job_resultaat({'id': job_id, 'ok': False, 'fout': fout}, nu=T0 + 2)
+        seen = api.api_bridge_job(job_id, nu=T0 + 3)
+        text = json.dumps(seen)
+        for leak in ('hunter2', 'token=abc', 'settings'):
+            self.assertNotIn(leak, text)
+        self.assertIn('***', seen['resultaat']['fout'])
+        self.assertNotIn('hunter2', json.dumps(self.stored_job()))  # nothing secret left in the job afterwards
+
+    def test_unsaved_device_can_be_tested(self):
+        self.custom_config()
+        body = {
+            'soort': 'test',
+            'slot': 'accus',
+            'driver': 'my_bat',
+            'naam': 'new-one',
+            'settings': {'host': 'h2', 'secret': 'typed'},
+        }
+        api.api_bridge_job_zet(body, nu=T0)
+        self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['settings'], {'host': 'h2', 'secret': 'typed'})
+        zon = {
+            'soort': 'test',
+            'slot': 'zon',
+            'driver': 'generic_http',
+            'settings': {'role': 'solar', 'read_url': 'http://192.0.2.4/x', 'json_paths': '{"w": "power"}'},
+        }
+        api.api_bridge_job_zet(zon, nu=T0)
+        self.assertEqual(api.api_bridge_job_haal(nu=T0)['job']['slot'], 'zon')
+
+    def test_invalid_requests(self):
+        self.custom_config()
+        bad = {
+            'soort': {'soort': 'write', 'driver': 'marstek_udp'},
+            'not a dict': [],
+            'slot': {**METER, 'slot': 'garage'},
+            'unknown driver': {**METER, 'driver': 'nope'},
+            'role': {**METER, 'driver': 'marstek_udp', 'settings': {'host': 'h'}},
+            'custom role': {**METER, 'driver': 'my_bat', 'settings': {'host': 'h'}},
+            'required': {**METER, 'settings': {}},
+            'unknown setting': {**METER, 'settings': {'host': 'h', 'x': 1}},
+            'mask without value': {
+                'soort': 'test',
+                'slot': 'accus',
+                'driver': 'my_bat',
+                'naam': 'new-one',
+                'settings': {'host': 'h', 'secret': '***'},
+            },
+            'mask of another driver': {
+                'soort': 'test',
+                'slot': 'accus',
+                'driver': 'marstek_udp',
+                'naam': 'accu-1',
+                'settings': {'host': '***'},
+            },
+            'naam': {**METER, 'slot': 'zon', 'naam': 'Bad Name\n'},
+            'no search': {'soort': 'zoek', 'driver': 'homewizard_p1'},
+            'search unknown': {'soort': 'zoek', 'driver': 'nope'},
+        }
+        for label, body in bad.items():
+            with self.subTest(label), self.assertRaises(control.BadRequest):
+                api.api_bridge_job_zet(body, nu=T0)
+        self.assertIsNone(self.stored_job())
+
+    def test_custom_driver_search_follows_the_report(self):
+        rep = report(finder={'rol': 'battery', 'velden': [], 'zoeken': True})
+        self.put('bridge_drivers', {'t': 'x', **bridgeconf.check_report(rep)})
+        api.api_bridge_job_zet({'soort': 'zoek', 'driver': 'finder'}, nu=T0)
+        with self.assertRaises(control.BadRequest):
+            api.api_bridge_job_zet({'soort': 'zoek', 'driver': 'my_bat'}, nu=T0)
+
+
+class Minors(unittest.TestCase):
+    def test_zoeken_in_report_and_catalogue(self):
+        out = bridgeconf.check_report(
+            report(
+                a={'rol': 'meter', 'velden': [], 'zoeken': True},
+                b={'rol': 'meter', 'velden': []},
+                c={'rol': 'meter', 'velden': [], 'zoeken': 'yes'},
+            )
+        )
+        self.assertIs(out['drivers']['a']['zoeken'], True)
+        self.assertIs(out['drivers']['b']['zoeken'], False)
+        self.assertNotIn('c', out['drivers'])
+        cat = bridgeconf.catalogue(out['drivers'])
+        self.assertTrue(cat['a']['zoeken'])
+        self.assertTrue(cat['marstek_udp']['zoeken'])
+        self.assertFalse(cat['homewizard_p1']['zoeken'])
+
+    def test_catalogue_reads_stored_entries_defensively(self):
+        cat = bridgeconf.catalogue({'old': {'velden': []}, 'bad': 'x', 5: {}})
+        self.assertIsNone(cat['old']['rol'])
+        self.assertFalse(cat['old']['zoeken'])
+        self.assertNotIn('bad', cat)
+
+    def test_control_covers_unicode_format_characters(self):
+        for ch in ('\x85', '\x9f', '\u2028', '\u2029', '\u200b', '\u200f', '\u202a', '\u202e', '\u2066', '\u2069'):
+            with self.subTest(ch=repr(ch)):
+                self.assertTrue(bridgeconf.CONTROL.search(f'a{ch}b'))
+        self.assertIsNone(bridgeconf.CONTROL.search('gewoon één label'))
+
+    def test_secret_key_pattern(self):
+        for key in ('pwd', 'wifi_psk', 'cred', 'pin', 'login', 'bearer', 'api_key', 'Password'):
+            self.assertTrue(bridgeconf.SECRET_KEY.search(key), key)
+        self.assertIsNone(bridgeconf.SECRET_KEY.search('host'))
+
+    def test_names_use_fullmatch(self):
+        cfg = {
+            'zon': [
+                {
+                    'naam': 'zon-1\n',
+                    'driver': 'generic_http',
+                    'settings': {'role': 'solar', 'read_url': 'http://192.0.2.4/x', 'json_paths': '{"w": "p"}'},
+                }
+            ]
+        }
+        with self.assertRaises(bridgeconf.Invalid):
+            bridgeconf.clean(cfg, NAMES)
+        cfg['zon'][0]['naam'] = 'zon-1'
+        self.assertEqual(bridgeconf.clean(cfg, NAMES)['zon'][0]['naam'], 'zon-1')
 
 
 if __name__ == '__main__':

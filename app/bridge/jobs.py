@@ -1,0 +1,125 @@
+"""Jobs the dashboard asks the bridge to do, fetched with ``GET /api/v1/bridge/job`` between minute ticks.
+
+* ``test``: build the driver with the given settings and call ``read()`` once. A test never writes to a device: it
+  never calls ``set_power``.
+* ``zoek``: call the driver's ``discover()`` classmethod (None = the driver cannot search).
+
+Jobs run in the bridge loop thread, one at a time, never next to a tick: a custom driver's class slot (shared by its
+constructor, ``validate`` and ``discover``) is then never busy because of a job when the tick needs it. A custom
+driver is already guarded (each call at most ``custom.CALL_TIMEOUT_S``); a built-in one gets the same time limit here
+for ``read()`` and ``discover()``. So a test job takes at most two guarded calls (constructor and read), a search one.
+
+The result holds no setting values: the reading is cut to the numbers of the role's read keys and every text is
+scrubbed (URLs), bounded and has the values of settings that may be secret replaced by ``***`` (fail closed: only
+values of keys the driver describes as non-password and that do not look secret stay).
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+from bridge.drivers import Driver, DriverError, clean_found, custom, scrub
+
+JOB_TIMEOUT_S = 10.0  # time limit for read() and discover() of a built-in driver (custom ones have their guard)
+MAX_ERROR = 300
+SLOT_ROLE = {'meter': 'meter', 'zon': 'solar', 'accus': 'battery'}
+SECRET_KEY = re.compile(r'pass|secret|token|key|auth|pwd|psk|cred|pin|login|bearer', re.I)
+MASK = '***'
+
+
+def _fail(text: str) -> dict:
+    return {'ok': False, 'fout': text}
+
+
+def _error_text(e: BaseException) -> str:
+    """Our readable DriverError text (scrubbed); for anything else only the type name (it may hold a password)."""
+    if isinstance(e, DriverError):
+        return scrub(str(e)) or 'driver error'
+    return f'driver crashed: {type(e).__name__}'
+
+
+def _hidden_values(cls: type[Driver], settings: dict) -> list[str]:
+    """The setting values that may be secret, longest first: every value except those of keys the driver describes
+    with a non-password kind and that do not look secret."""
+    try:
+        fields = {f['key']: f for f in cls.describe() if isinstance(f, dict) and isinstance(f.get('key'), str)}
+    except Exception:  # noqa: BLE001 - then every value is hidden
+        fields = {}
+    hidden = set()
+    for key, value in settings.items():
+        shown = (
+            isinstance(key, str)
+            and key in fields
+            and fields[key].get('kind') != 'password'
+            and not SECRET_KEY.search(key)
+        )
+        if not shown and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            text = str(value).strip()
+            if text:
+                hidden.add(text)
+    return sorted(hidden, key=len, reverse=True)
+
+
+def _redact(text: str, hidden: list[str]) -> str:
+    for value in hidden:
+        text = text.replace(value, MASK)
+    return text[:MAX_ERROR]
+
+
+def _call(cls: type[Driver], fn):
+    """``fn()`` under a time limit: a custom (guarded) driver has its own, a built-in one gets JOB_TIMEOUT_S."""
+    if getattr(cls, 'WRAPS', None) is not None:
+        return fn()
+    return custom._Slot(f'job {cls.__name__}').run(fn, timeout=JOB_TIMEOUT_S)
+
+
+def _test(cls: type[Driver], job: dict, hidden: list[str]) -> dict:
+    slot, settings = job.get('slot'), job.get('settings')
+    if slot not in SLOT_ROLE:
+        return _fail('unknown slot')
+    started = time.monotonic()
+    try:
+        driver = cls(dict(settings))
+        role = driver.ROLE
+        if role != SLOT_ROLE[slot]:
+            return _fail(f'this is not a {SLOT_ROLE[slot]} driver (role {role})')
+        reading = _call(cls, lambda: custom._clean(driver.read(), role))
+    except Exception as e:  # noqa: BLE001 - the driver's own code
+        return _fail(_redact(_error_text(e), hidden))
+    if reading is None:
+        return _fail('device gave no reading')
+    return {'ok': True, 'lezing': reading, 'ms': int((time.monotonic() - started) * 1000)}
+
+
+def _search(cls: type[Driver]) -> dict:
+    started = time.monotonic()
+    try:
+        found = _call(cls, lambda: clean_found(cls.discover()))
+    except Exception as e:  # noqa: BLE001
+        return _fail(_error_text(e)[:MAX_ERROR])
+    if found is None:
+        return _fail('this driver cannot search for devices')
+    return {'ok': True, 'gevonden': found, 'ms': int((time.monotonic() - started) * 1000)}
+
+
+def run(job, registry: dict) -> dict:
+    """One job: ``{'ok': True, 'lezing': {...}, 'ms': int}`` (test), ``{'ok': True, 'gevonden': [...], 'ms': int}``
+    (search) or ``{'ok': False, 'fout': text}``. Never raises and never calls ``set_power``."""
+    try:
+        if not isinstance(job, dict):
+            return _fail('unknown job')
+        name, kind = job.get('driver'), job.get('soort')
+        cls = registry.get(name) if isinstance(name, str) else None
+        if cls is None:
+            return _fail(f'unknown driver: {str(name)[:40]}')
+        if kind == 'zoek':
+            return _search(cls)
+        if kind != 'test':
+            return _fail('unknown job')
+        settings = job.get('settings')
+        if not isinstance(settings, dict):
+            return _fail('settings must be an object')
+        return _test(cls, job, _hidden_values(cls, settings))
+    except Exception as e:  # noqa: BLE001 - a job never stops the bridge
+        return _fail(f'job failed: {type(e).__name__}')

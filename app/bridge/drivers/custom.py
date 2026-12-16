@@ -44,7 +44,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import READ_KEYS, REGISTRY, ROLES, Driver, DriverError, scrub, to_watt
+from . import READ_KEYS, REGISTRY, ROLES, Driver, DriverError, clean_found, scrub, to_watt
 
 CALL_TIMEOUT_S = 10.0
 LOAD_TIMEOUT_S = 10.0
@@ -264,8 +264,8 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
             class_slot.run(cls.validate, dict(settings or {}))
 
         @classmethod
-        def discover(klass):
-            return class_slot.run(cls.discover) if searches else None
+        def discover(klass):  # the result is cleaned in the worker too: no driver object reaches the caller
+            return class_slot.run(lambda: clean_found(cls.discover())) if searches else None
 
         def read(self) -> dict | None:
             inner, own = self._inner, self.ROLE

@@ -17,6 +17,10 @@ from api import (
     api_bridge,
     api_bridge_dashboard,
     api_bridge_drivers,
+    api_bridge_job,
+    api_bridge_job_haal,
+    api_bridge_job_resultaat,
+    api_bridge_job_zet,
     api_bridge_zet,
     api_cijfers,
     api_dag,
@@ -131,10 +135,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        if u.path == '/api/v1/bridge':      # the bridge is a machine client: bearer token, never the password
+        if u.path in ('/api/v1/bridge', '/api/v1/bridge/job'):  # the bridge: bearer token, never the password
             if not self.token_ok():
                 return self.stuur(401, {'fout': 'token klopt niet'})
-            return self.stuur(200, api_bridge())
+            return self.stuur(200, api_bridge() if u.path == '/api/v1/bridge' else api_bridge_job_haal())
         # /health blijft open: de healthcheck van Docker heeft geen wachtwoord
         if u.path != '/health' and u.path not in PUBLIEKE_BESTANDEN and not self.ingelogd():
             return self.vraag_wachtwoord()
@@ -161,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_sturing())
             if u.path == '/api/bridge':
                 return self.stuur(200, api_bridge_dashboard())
+            if u.path == '/api/bridge/job':     # state and filtered result of a job; never its settings
+                return self.stuur(200, api_bridge_job((q.get('id') or [None])[0]))
             if u.path == '/api/schaduw':
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
@@ -215,7 +221,8 @@ class Handler(BaseHTTPRequestHandler):
         pad = urlparse(self.path).path
         if pad in DASHBOARD_ACTIES:
             return self.dashboard_actie(DASHBOARD_ACTIES[pad])
-        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek', '/api/v1/bridge/drivers'):
+        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek', '/api/v1/bridge/drivers',
+                       '/api/v1/bridge/job'):
             return self.stuur(404, {'fout': 'niet gevonden'})
         if not self.token_ok():
             return self.stuur(401, {'fout': 'token klopt niet'})
@@ -227,9 +234,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_ontdek(p))
             except discovery.Invalid as e:
                 return self.fout(400, str(e))
-        if pad == '/api/v1/bridge/drivers':     # the bridge reports its custom drivers (data only, never code)
+        if pad in ('/api/v1/bridge/drivers', '/api/v1/bridge/job'):  # data from the bridge, never code
             try:
-                return self.stuur(200, api_bridge_drivers(p))
+                return self.stuur(200, (api_bridge_drivers if pad == '/api/v1/bridge/drivers'
+                                        else api_bridge_job_resultaat)(p))
             except bridgeconf.Invalid as e:
                 return self.fout(400, str(e))
         if pad == '/api/v1/stap':
@@ -268,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fout(500, 'interne fout, zie het log van de container')
 
 DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
-                    '/api/v1/bridge': api_bridge_zet,
+                    '/api/v1/bridge': api_bridge_zet, '/api/bridge/job': api_bridge_job_zet,
                     '/api/weekcontrole': api_weekcontrole, '/api/instellingen': api_instellingen_zet}
 
 if __name__ == '__main__':
