@@ -42,6 +42,9 @@ services:
   #   container_name: laadplanner-bridge
   #   restart: unless-stopped
   #   init: true
+  #   # on a stop a live bridge first sends a 0 W hold to each battery that keeps its last power (up to 10 s each);
+  #   # Docker's default of 10 s would kill it halfway
+  #   stop_grace_period: 60s
   #   working_dir: /app
   #   command: ["python", "-m", "bridge"]
   #   # network_mode: host     # Linux only, see above
@@ -50,9 +53,13 @@ services:
   #     BRIDGE_TOKEN: ${BRIDGE_TOKEN:-}                      # the same as DASHBOARD_TOKEN
   #     BRIDGE_LIVE: ${BRIDGE_LIVE:-0}                       # 0 = trial: read and report, command nothing
   #     BRIDGE_STATE: /data/bridge-state.json
+  #     # BRIDGE_DRIVERS: /data/drivers   # folder with your own driver files (*.py), see docs/drivers.md. No sandbox:
+  #     #                                 # a custom driver is code you run yourself.
   #     TZ: Europe/Amsterdam
   #   volumes:
-  #     - ./data-bridge:/data
+  #     - ./data-bridge:/data            # the bridge's state, and your own drivers in ./data-bridge/drivers/
+  #     # Optional: drivers from another folder, read-only (then also set BRIDGE_DRIVERS: /drivers above):
+  #     # - ./my-drivers:/drivers:ro
   #   healthcheck:
   #     disable: true         # the image's health check is for the dashboard, not for the bridge
   #   read_only: true

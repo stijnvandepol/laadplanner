@@ -31,6 +31,7 @@ class Catalogues(unittest.TestCase):
             (STATIC / 'app.js').read_text(encoding='utf-8')
             + (STATIC / 'grafiek.js').read_text(encoding='utf-8')
             + (STATIC / 'start.js').read_text(encoding='utf-8')
+            + (STATIC / 'bridge-tools.js').read_text(encoding='utf-8')
             + (STATIC / 'overzicht.js').read_text(encoding='utf-8')
         )
         used = set(re.findall(r"\bt\('([\w.\-]+)'", js.replace('I18N.t(', 't(')))

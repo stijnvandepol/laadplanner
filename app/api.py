@@ -1,9 +1,11 @@
 """What the dashboard reads: one function per /api/... path, returning plain dicts."""
 
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -461,9 +463,30 @@ def _bridge_limits(con, config):
     return minimum, limit
 
 
-def api_bridge():
+CONTACT_EVERY_S = 60   # the bridge's last contact is written at most this often (it asks every few seconds)
+_contact_at = None     # time.time() of the last write, in this process
+
+
+def _iso(nu):
+    return datetime.fromtimestamp(nu, timezone.utc).isoformat(timespec='seconds')
+
+
+def _bridge_contact(con, nu):
+    """Record that the bridge asked (config or job poll), throttled so the polls cause no write storm. A clock that
+    stepped back writes again."""
+    global _contact_at
+    if _contact_at is not None and 0 <= nu - _contact_at < CONTACT_EVERY_S:
+        return
+    _contact_at = nu
+    kv_zet(con, 'bridge_contact', _iso(nu))
+
+
+def api_bridge(nu=None):
     """For the bridge (bearer token): the full configuration, passwords included."""
-    with db() as con:
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        _purge_job(con, nu)
+        _bridge_contact(con, nu)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
     return {'config': config, 'min': minimum, 'max_w': limit}
@@ -471,23 +494,157 @@ def api_bridge():
 
 def api_bridge_dashboard():
     """For the dashboard: as api_bridge but with passwords masked, no token, plus what the form needs."""
-    with db() as con:
+    with _lock, db() as con:
+        _purge_job(con)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-    drivers = {n: {'rol': c.ROLE, 'verified': bool(c.TESTED), 'velden': c.describe()}
-               for n, c in bridgeconf.REGISTRY.items()}
-    return {'config': bridgeconf.settings_for_dashboard(config), 'min': minimum, 'max_w': limit,
-            'accus': list(minimum), 'drivers': drivers}
+        reported = kv_lees(con, 'bridge_drivers')[0] or {}
+        contact = kv_lees(con, 'bridge_contact')[0]
+    drivers = bridgeconf.catalogue(reported.get('drivers'))
+    # last seen: a catalogue report, a config fetch or a job poll, whichever is newer (one ISO format: compares as text)
+    seen = [x for x in (reported.get('t'), contact) if isinstance(x, str)]
+    return {'config': bridgeconf.settings_for_dashboard(config, reported.get('drivers')), 'min': minimum,
+            'max_w': limit, 'accus': list(minimum), 'drivers': drivers, 'fouten': reported.get('fouten') or [],
+            'bridge_gezien': max(seen) if seen else None}
 
 
 def api_bridge_zet(p):
-    """From the dashboard: store the bridge configuration (a '***' keeps the stored password)."""
-    with db() as con:
+    """From the dashboard: store the bridge configuration (a '***' keeps the stored password, only for an unchanged
+    device)."""
+    with _lock, db() as con:
+        _purge_job(con)
         names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
         stored = kv_lees(con, 'bridge_config')[0]
+        reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
         try:
-            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names)
+            bridgeconf.refuse_changed_secrets(p, stored)  # as for a test job: never a saved secret to a changed device
+            config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names, reported, stored)
         except bridgeconf.Invalid as e:
             raise control.BadRequest(str(e)) from e
         kv_zet(con, 'bridge_config', config)
-    return {'config': bridgeconf.settings_for_dashboard(config)}
+    return {'config': bridgeconf.settings_for_dashboard(config, reported)}
+
+
+def api_bridge_drivers(p):
+    """From the bridge (bearer token): the catalogue of its custom drivers, stored as checked data only. The
+    container never loads or runs a custom driver. Raises bridgeconf.Invalid for a body that cannot be used."""
+    checked = bridgeconf.check_report(p)
+    with _lock, db() as con:
+        kv_zet(con, 'bridge_drivers', {'t': datetime.now(timezone.utc).isoformat(timespec='seconds'), **checked})
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------------
+# Bridge jobs: "test this device" and "search", one job slot (kv bridge_job)
+# ---------------------------------------------------------------------
+JOB_TTL_S = 60      # a job the bridge did not pick up this long after it was asked for is 'verlopen'
+# A job the bridge picked up ('bezig') has this long from the pickup: longer than the longest job the bridge can run
+# (bridge.jobs.job_reserve_s(), pinned by a test), so a slow but working device is not cut off by the pickup limit.
+JOB_BUSY_S = 45
+
+
+def _job(con):
+    job = kv_lees(con, 'bridge_job')[0]
+    return job if isinstance(job, dict) and isinstance(job.get('id'), str) else None
+
+
+def _job_state(job, nu):
+    if job['staat'] == 'klaar':
+        return 'klaar'
+    picked = job.get('opgehaald')
+    if job['staat'] == 'bezig' and isinstance(picked, (int, float)):
+        late = nu - picked > JOB_BUSY_S
+    else:   # waiting, or busy from before the pickup time was stored
+        late = nu - job.get('t', 0) > JOB_TTL_S
+    return 'verlopen' if late else job['staat']
+
+
+def _forget_if_expired(con, job, nu):
+    """An expired job drops its settings and possible secrets (the bridge or the dashboard poll sees it first)."""
+    if _job_state(job, nu) == 'verlopen' and ('settings' in job or job.get('verberg')):
+        kv_zet(con, 'bridge_job', {k: v for k, v in job.items() if k not in ('settings', 'verberg')})
+
+
+def _purge_job(con, nu=None):
+    """Drop the settings and possible secrets of an expired job; called wherever the bridge config or a job is read
+    or written, and at start-up, so they never linger in the database."""
+    job = _job(con)
+    if job is not None:
+        _forget_if_expired(con, job, time.time() if nu is None else nu)
+
+
+def bridge_job_opruimen(nu=None):
+    """At start-up: an expired job from before the restart forgets its settings."""
+    with _lock, db() as con:
+        _purge_job(con, nu)
+
+
+def _same_id(job, job_id):
+    return job is not None and isinstance(job_id, str) and hmac.compare_digest(job['id'].encode(), job_id.encode())
+
+
+def api_bridge_job_zet(p, nu=None):
+    """From the dashboard: a new job; it replaces the one before. Settings are checked like a saved device and a
+    '***' is restored from the stored config. The answer is only the (unguessable) id."""
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        _purge_job(con, nu)
+        stored = kv_lees(con, 'bridge_config')[0]
+        reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
+        try:
+            job = bridgeconf.job_request(p, stored, reported)
+        except bridgeconf.Invalid as e:
+            raise control.BadRequest(str(e)) from e
+        job.update(id=secrets.token_urlsafe(18), t=nu, staat='wacht', resultaat=None)
+        kv_zet(con, 'bridge_job', job)
+    return {'id': job['id']}
+
+
+def api_bridge_job(job_id, nu=None):
+    """For the dashboard: the state of a job and its filtered result; never its settings. An unknown or replaced id
+    reads as 'verlopen', so the page stops waiting."""
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        job = _job(con)
+        if job is not None:
+            _forget_if_expired(con, job, nu)
+    if not _same_id(job, job_id):
+        return {'staat': 'verlopen', 'soort': None, 'resultaat': None, 'opgehaald': False}
+    staat = _job_state(job, nu)
+    # opgehaald: the bridge picked the job up; an expired job that was picked up means the device did not answer in time
+    return {'staat': staat, 'soort': job.get('soort'), 'resultaat': job.get('resultaat') if staat == 'klaar' else None,
+            'opgehaald': job['staat'] in ('bezig', 'klaar')}
+
+
+def api_bridge_job_haal(nu=None):
+    """For the bridge (bearer token): the waiting job, once; it becomes 'bezig' and its settings leave the database.
+    An expired job drops its settings and secrets."""
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        _bridge_contact(con, nu)
+        job = _job(con)
+        # no settings left: purged after it expired (a clock that stepped back can make it look waiting again)
+        if job is None or job['staat'] != 'wacht' or _job_state(job, nu) == 'verlopen' or 'settings' not in job:
+            if job is not None:
+                _forget_if_expired(con, job, nu)
+            return {'job': None}
+        out = {k: job.get(k) for k in ('id', 'soort', 'driver', 'slot', 'settings')}
+        job = {k: v for k, v in job.items() if k != 'settings'}
+        kv_zet(con, 'bridge_job', {**job, 'staat': 'bezig', 'opgehaald': nu})
+    return {'job': out}
+
+
+def api_bridge_job_resultaat(p, nu=None):
+    """From the bridge (bearer token): the result of the job it fetched. Ignored (bewaard False) for another id, a job
+    not fetched, already done or expired. Raises bridgeconf.Invalid for a body that cannot be used."""
+    if not isinstance(p, dict) or not isinstance(p.get('id'), str) or not isinstance(p.get('ok'), bool):
+        raise bridgeconf.Invalid('resultaat klopt niet: id en ok zijn nodig')
+    nu = time.time() if nu is None else nu
+    with _lock, db() as con:
+        job = _job(con)
+        if not _same_id(job, p['id']) or job['staat'] != 'bezig' or _job_state(job, nu) == 'verlopen':
+            return {'ok': True, 'bewaard': False}
+        resultaat = bridgeconf.check_job_result(job, p)
+        job = {k: v for k, v in job.items() if k not in ('settings', 'verberg')}
+        kv_zet(con, 'bridge_job', {**job, 'staat': 'klaar', 'resultaat': resultaat})
+    return {'ok': True, 'bewaard': True}

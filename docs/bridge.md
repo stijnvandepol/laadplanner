@@ -67,6 +67,12 @@ The environment of the bridge:
 | `BRIDGE_TOKEN` | *(required)* | The container's `DASHBOARD_TOKEN`. Never logged. |
 | `BRIDGE_LIVE` | `0` | `1` = command the batteries. Anything else = trial. |
 | `BRIDGE_STATE` | `/data/bridge-state.json` | Where the bridge remembers the last actions, the last plan and the last configuration. |
+| `BRIDGE_DRIVERS` | `/data/drivers` | Folder with your own driver files (`*.py`), see [`drivers.md`](drivers.md). A missing folder is fine. |
+
+**Give the bridge time to stop.** On `docker compose stop` (SIGTERM) a live bridge fetches no new job, leaves a
+running one behind and sends a 0 W hold to every battery that keeps its last power; each hold may take up to the
+10-second guard. Docker kills a container 10 seconds after SIGTERM by default, so the compose example sets
+`stop_grace_period: 60s` on the bridge service. Keep it when you copy the service.
 
 The state file (mode 0600) holds the device settings including any passwords you typed, so keep `./data-bridge` out of
 your backups-to-the-cloud and out of the repository. The bridge fetches its configuration from the container every
@@ -80,6 +86,7 @@ minute, and while the container is down the stored copy is used.
 | `marstek_udp` | battery | Marstek Venus over the local UDP API (JSON-RPC) | **no** |
 | `homewizard_p1` | meter | HomeWizard P1 meter, local API v1 over HTTP | **no** |
 | `generic_http` | meter, solar or battery | Any device with a simple JSON-over-HTTP API | **no** |
+| your own file | meter, solar or battery | Whatever you write, see [`drivers.md`](drivers.md) | never (custom drivers are not verified) |
 
 "Tested: no" means written from the vendor documentation and unit tests with a fake device, never run against the real
 thing. The dashboard marks these drivers as untested. If you try one, please report what happened (device, firmware,
@@ -93,6 +100,43 @@ Settings per driver (the same keys the Start tab asks for):
 | `marstek_udp` | `host` (required), `port` (default 30000), `local_port` (default 0 = any) |
 | `homewizard_p1` | `host` (required; address or name, no path) |
 | `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url` (may hold `{watt}`), `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
+
+### Your own driver (custom drivers)
+
+If none of these fits your device, you can write a driver in one Python file and put it in the folder
+`./data-bridge/drivers/` (inside the bridge container: `/data/drivers`, or the folder in `BRIDGE_DRIVERS`). The
+bridge picks up a new or changed file within a minute, reports the driver to the container, and it shows up in the
+dashboard (tab Start, step *Zonder Homey*) with its own settings form, marked *eigen driver, niet getest*. The panel
+*Eigen drivers* lists the files that could not be loaded, with the reason. How to write one, with a template and a
+worked example: [`drivers.md`](drivers.md).
+
+**A custom driver is code you run yourself, with the rights of the bridge. There is no sandbox.** The bridge only
+guards against a driver that hangs or crashes (10 seconds per call; crashes are reported by type only). A custom
+driver is never marked tested, and a battery driver that does not say otherwise is treated as one that keeps its last
+power (the bridge then sends it a 0 W hold when it stops). Try a file on the command line without the bridge:
+`docker compose exec bridge python -m bridge.check /data/drivers/my_driver.py host=192.168.1.20`; it reads once and
+never sets a power.
+
+### Test a device and search for devices
+
+Next to each device in the Start tab, **Test dit apparaat** (English dashboard: *Test this device*) has the bridge
+build the driver with the values in the form (saved or not) and read the device once; the numbers or the error come
+back to the page. For a driver that can search (the Marstek one), **Zoek apparaten** (*Search for devices*) lists
+devices on the network. Both are **read only**: they never send a power to a device. They need a running bridge: the
+bridge asks the container for a job between its ticks. A job the bridge does not pick up within 60 seconds expires
+("the bridge does not respond"); a job it picked up has 45 seconds from then to finish, and when that runs out the page
+says the device did not answer in time. The panel *Eigen drivers* (*Custom drivers*) in the step *Zonder Homey*
+(*Without Homey*) also says when the bridge was last seen: it counts every configuration fetch and job poll.
+
+- **A saved password, a test and a save.** The form shows a saved password as `***`. A test, and saving the form,
+  keep the stored password only when every other setting of that device (and its driver and name) is unchanged.
+  Changed the address or another value? Type the password again, for the test and for the save; otherwise the save
+  is refused and nothing is stored. So nobody with the dashboard password can send a saved password to another
+  address. If a changed driver file no longer has the password field, the form asks again.
+- **Marstek search needs host networking on Linux.** The search sends a UDP broadcast to the local network. With the
+  default Docker bridge network on Linux, and with Docker Desktop on macOS or Windows, the broadcast does not reach your
+  LAN. Use `network_mode: host` for the bridge on Linux (step 3), or type the address of the battery yourself. The
+  Marstek search is not verified on hardware either.
 
 ### Marstek (`marstek_udp`)
 
@@ -214,6 +258,24 @@ service name (default network) or `127.0.0.1:8095` (host network).
 **The clock is off by more than 5 minutes.** The container refuses a measurement whose time is more than 5 minutes
 off its own clock; the log shows `the bridge clock differs more than 5 minutes from the container clock`, and the
 fallback applies. Fix the time of the machine (NTP); both containers use the clock of their host.
+
+**My own driver does not show up.** Look at the panel *Eigen drivers* in the Start tab and at the bridge log
+(`custom driver <file> not loaded: ...`). Usual causes: the file is not in the drivers folder under the bridge's data
+volume (`./data-bridge/drivers/`), it does not end in `.py` or starts with `_`, `DRIVER` is not defined, the name
+equals a built-in driver, the file is over 256 KB or imports another driver file (not possible), or something at the
+top of the file takes more than 10 seconds. Try `python -m bridge.check` first.
+
+**"Test dit apparaat" or "Zoek apparaten" says the bridge does not respond.** The bridge did not pick the job up
+within 60 seconds: it is not running, cannot reach the container (see `BRIDGE_URL`), or is busy with a slow device.
+Check the bridge log.
+
+**It says the bridge got the job but the device did not answer in time.** The bridge is fine; the driver's calls took
+longer than the 45 seconds a picked-up job has (each call into a custom driver stops after 10 seconds). Check that the
+device is on and the address is right.
+
+**A custom driver says `driver timed out` or `driver still busy`.** A call took more than 10 seconds. The stuck
+thread cannot be killed and stays until it ends or the bridge restarts. Do not connect in the constructor; connect in
+`read()`, with a timeout of its own.
 
 **UDP replies are ignored, or the wrong device answers.** The Marstek driver drops replies from another address or
 with another request id, so a reading that never arrives shows as `battery did not answer ... in time`. Usual

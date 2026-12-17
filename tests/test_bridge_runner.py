@@ -12,6 +12,7 @@ import unittest.mock
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
@@ -560,7 +561,7 @@ class Loop(Base):
         times = [NOW + timedelta(minutes=m) for m in range(0, 16)]  # 09:31 .. 09:46
         for t in times:
             bridge.tick(t)
-        paths = [p for p, _ in fake.posts]
+        paths = [p for p, _ in fake.posts if p != '/api/v1/bridge/drivers']  # the catalogue report is tested elsewhere
         self.assertEqual(paths[0], '/api/v1/stap')  # at start
         steps = [times[i] for i, p in enumerate(paths) if p == '/api/v1/stap']
         self.assertEqual([s.strftime('%H:%M') for s in steps], ['09:31', '09:45'])
@@ -619,16 +620,19 @@ class Loop(Base):
             def tick(self, now):
                 ticks.append(now)
 
+            def poll_job(self):
+                return False  # no container: wait for the next tick (job polling is tested in test_bridge_jobs)
+
         def wait(seconds):
             waits.append(seconds)
             clock[0] += timedelta(seconds=seconds)
-            if len(waits) == 3:
+            if len(waits) == 4:
                 stop.set()
             return stop.is_set()
 
         entry.run(Fake(), wait, lambda: clock[0])
-        self.assertEqual(len(ticks), 3)
-        self.assertEqual(waits[0], 55.5)
+        self.assertEqual(len(ticks), 2)
+        self.assertEqual(waits[:2], [entry.JOB_POLL_S, 55.5 - entry.JOB_POLL_S])
 
     def test_main_needs_url_and_token_and_never_logs_the_token(self):
         out = io.StringIO()
@@ -644,7 +648,7 @@ class Loop(Base):
         out = io.StringIO()
         seen = {}
 
-        def fake_run(bridge, wait, clock=None):
+        def fake_run(bridge, wait, clock=None, stopped=None):
             seen['live'] = bridge.live
             bridge.tick(NOW)
 
@@ -887,6 +891,13 @@ class HoldsLastPower(Base):
         held = runner.hold_batteries({'accu-1': self.b1, 'accu-2': self.b2}, NAMES, self.state, NOW, 'bridge stopt')
         self.assertEqual(held, [])
         self.assertIn('accu-1 niet op 0 W gezet (bridge stopt): device not reachable', self.state.reported)
+
+    def test_compose_gives_the_holds_time_to_run(self):
+        root = Path(__file__).resolve().parent.parent
+        compose = (root / 'docker-compose.yml').read_text(encoding='utf-8')
+        bridge = compose[compose.index('# bridge:') :]
+        self.assertIn('stop_grace_period: 60s', bridge)
+        self.assertIn('stop_grace_period', (root / 'docs' / 'bridge.md').read_text(encoding='utf-8'))
 
     def test_main_stops_the_bridge(self):
         env = {'BRIDGE_URL': 'http://127.0.0.1:9', 'BRIDGE_TOKEN': 't', 'BRIDGE_LIVE': '1', 'BRIDGE_STATE': self.path}

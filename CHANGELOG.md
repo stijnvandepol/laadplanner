@@ -5,6 +5,51 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Custom bridge drivers: `*.py` files in the bridge's drivers folder (`BRIDGE_DRIVERS`, default `/data/drivers`, so
+  `./data-bridge/drivers/` in the compose example). The bridge rescans the folder, reloads a file only when its content
+  changed and runs every call into a driver under a 10-second guard. There is no sandbox: a custom driver is code you run
+  yourself. A custom driver is never marked tested; a custom battery defaults to `HOLDS_LAST_POWER = True`.
+- `python -m bridge.check FILE [key=value ...]`: load and read one driver file, never sets a power.
+- Start tab: the settings form of a custom driver comes from its `describe()`; **Test dit apparaat** (reads once, never
+  writes), **Zoek apparaten** (Marstek, UDP broadcast, needs host networking on Linux) and the panel *Eigen drivers* with
+  load errors.
+- `POST /api/v1/bridge/drivers`, `GET` and `POST /api/v1/bridge/job` (bridge, bearer token) and `POST /api/bridge/job`,
+  `GET /api/bridge/job?id=` (dashboard): additive, see `docs/protocol-v1.md`. A test job restores a saved `***` password
+  only when no other setting of that device changed.
+- `docs/drivers.md`: how to write a driver, with `docs/examples/driver_template.py` and `docs/examples/demo_meter.py`
+  (both tested), and a driver status table in the README.
+
+### Fixed
+- The Start tab's automatic refresh of the bridge settings no longer runs after the bridge form was touched, so typing is
+  not overwritten.
+- A masked (`***`) number setting of a custom driver (a secret-looking name such as `pin`) is no longer lost on the
+  next save: the Start tab shows a masked value in a password input, never in a number input, and the server restores
+  the stored number; a retyped value is saved as a number. Masking stays fail-closed; a password is always stored as
+  text.
+- A test or search job the bridge picked up gets 45 s from the pickup (`JOB_BUSY_S`) instead of expiring 60 s after it
+  was asked for; when it does expire the dashboard says the device did not answer in time, not that the bridge is
+  silent. `GET /api/bridge/job` answers an extra `opgehaald` field (additive).
+- "Bridge last seen" also counts the bridge's configuration fetches and job polls (written at most once a minute), so a
+  healthy bridge no longer shows up to an hour old.
+- Bridge stop: once SIGTERM or SIGINT arrives no new job is fetched or started, a running test or search is left
+  behind at once and no tick follows, so the 0 W holds go out promptly. The compose example sets
+  `stop_grace_period: 60s` on the bridge (Docker's 10 s default could kill it during the holds).
+- The bridge calls a custom driver's `validate` (under the guard) before it builds a device and in a test job; a
+  failure leaves the device broken with the driver's message. `bridge.check` does the same.
+- A test whose previous read of the same driver still hangs answers `driver still busy` at once instead of starting
+  another thread per click.
+- A FIFO or other non-regular file named `*.py` in the drivers folder no longer blocks the folder scan.
+- `bridge.check` replaces every command-line setting value by `***` in a driver's error text.
+- The driver template has no `NAME` (the file name is the name), so two copies no longer clash; the demo meter also
+  catches a garbled HTTP answer. Docs: `geheim` in `GET /api/v1/bridge`, `BRIDGE_DRIVERS` in the bridge's variable
+  table, empty optional fields are absent from `settings`, `watt` is an int within +-100000, the English button names.
+- Saving the bridge form no longer keeps a saved `***` password for a device whose address, other setting, driver or
+  name changed: the save is refused (nothing stored) until the password is typed again, as for a test. Before, someone
+  with the dashboard password could point a device at their own host and the bridge would send it the stored secret.
+- A job poll right after an expired job was purged no longer fails when the clock stepped back; the driver report is
+  written under the same lock as the other writers; the dashboard's auto-refresh survives a missing `start.js`.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

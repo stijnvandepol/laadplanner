@@ -187,6 +187,26 @@ a.knop { text-decoration: none; display: inline-block; }
 .bridge-ongetest { grid-column: 1 / -1; margin: 0; color: var(--waarschuwing); }
 .bridge-fout { color: var(--kritiek); margin: 4px 0; }
 .bridge-regels { background: var(--vlak); border: 1px solid var(--rand); border-radius: 6px; padding: 8px 10px; overflow-x: auto; user-select: all; }
+.bridge-rij select { min-height: 44px; }
+/* start: test, search and the custom drivers panel (bridge-tools.js) */
+.bt-gereedschap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bt-knop { min-height: 44px; padding: 8px 14px; }
+.bt-status { margin: 0; min-height: 1.4em; }
+.bt-kop { font-weight: 600; margin: 8px 0 4px; }
+.bt-lezing { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 16px; margin: 0 0 8px; }
+.bt-lezing dt { color: var(--inkt-2); }
+.bt-lezing dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bt-teken { border-left: 4px solid var(--s1); background: var(--vlak); padding: 6px 12px; border-radius: 0 6px 6px 0; max-width: 75ch; }
+.bt-teken p { margin: 4px 0; }
+.bt-teken p:first-child { font-weight: 600; }
+.bt-fout, .bt-lijst, .bt-paneel code { overflow-wrap: anywhere; }
+.bt-lijst { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; }
+.bt-gevonden { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%; max-width: 480px; }
+.bt-naam { font-weight: 600; overflow-wrap: anywhere; }
+.bt-info { font-size: 13px; color: var(--inkt-2); overflow-wrap: anywhere; }
+.bt-gevonden-tekst { display: flex; flex-direction: column; }
+.bt-fouten li { border-left: 4px solid var(--kritiek); padding: 2px 10px; }
+.bt-paneel { margin-top: 16px; border-top: 1px solid var(--rand); }
 
 /* overzicht: the glance screen, phone first */
 .overzicht { max-width: 640px; margin: 0 auto; }

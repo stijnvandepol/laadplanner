@@ -83,33 +83,49 @@
   // One driver select with the fields of the chosen driver below it. lees() gives {driver, settings} or null.
   const SLOT_ROL = { meter: 'meter', zon: 'solar', accus: 'battery' };
   let bridgeMelding = '';
-  function driverRij(slot, drivers, huidig, naam, id) {
+  let formBezet = false;   // the bridge form holds something unsaved or a test result
+  // naam is the label shown; slotNaam the name in the config (zon-1, a battery name; null for the meter), sent with a test
+  function driverRij(slot, drivers, huidig, naam, id, slotNaam) {
+    const BT = window.BridgeTools;
     const rol = SLOT_ROL[slot];
-    // a driver fits the slot by its role; a generic driver (it has a 'role' field) fits every slot
-    const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || d.velden.some(f => f.key === 'role'));
+    // a driver fits the slot by its role; a generic built-in driver (it has a 'role' field) fits every slot; a custom one only its own role
+    const keuzes = Object.entries(drivers).filter(([, d]) => d.rol === rol || (!d.eigen && d.velden.some(f => f.key === 'role')));
+    // a saved driver the bridge does not report now (a broken file, say): shown as such, kept on save, never dropped silently
+    const weg = BT.ontbrekend(huidig, Object.fromEntries(keuzes));
+    const wegSoort = weg && drivers[weg] ? 'bt.past_niet' : 'bt.niet_beschikbaar';   // another role, or not reported
     const select = el('select', { id: id + '-driver', 'aria-label': t('start.bridge_driver', { naam }) },
       el('option', { value: '', textContent: t('start.bridge_geen') }),
-      ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: n + (d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')') })));
+      ...(weg ? [el('option', { value: weg, selected: true, textContent: t(wegSoort, { naam: weg }) })] : []),
+      ...keuzes.map(([n, d]) => el('option', { value: n, selected: huidig && huidig.driver === n, textContent: BT.optieTekst(n, d) })));
     const velden = el('div', { className: 'formulier bridge-velden' });
-    let invoer = {};
+    const gereedschap = el('div');
+    let invoer = {}, tools = null;
+    velden.addEventListener('input', () => { if (tools) tools.wis(); });
     const teken = () => {
       invoer = {};
-      const d = drivers[select.value];
+      const d = weg && select.value === weg ? null : drivers[select.value];
       velden.replaceChildren(...(d ? d.velden : []).map(f => {
         const bewaard = huidig && huidig.driver === select.value && huidig.settings ? huidig.settings[f.key] : undefined;
-        const veld = el('input', { id: id + '-' + f.key, type: f.kind === 'password' ? 'password' : (f.kind === 'number' ? 'number' : 'text'), required: Boolean(f.required),
-          autocomplete: f.kind === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
-        if (f.kind === 'number') veld.step = 'any';
+        // a masked value ('***') never goes into a number input: the browser would blank it and the save would drop it
+        const verborgen = bewaard === '***';
+        const soort = f.kind === 'password' || verborgen ? 'password' : (f.kind === 'number' ? 'number' : 'text');
+        const veld = el('input', { id: id + '-' + f.key, type: soort, required: Boolean(f.required),
+          autocomplete: soort === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
+        if (soort === 'number') veld.step = 'any';
         if (bewaard != null) veld.value = String(bewaard);
         else if (f.key === 'role') veld.value = rol;
         invoer[f.key] = { veld, kind: f.kind };
         return el('label', { for: veld.id }, f.label + (f.required ? ' *' : ''), veld);
       }));
+      if (weg && select.value === weg) velden.replaceChildren(el('p', { className: 'bridge-fout', textContent: t(wegSoort + '_uitleg') }));
       if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
+      tools = d ? BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
+        hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) }) : null;
+      gereedschap.replaceChildren(...(tools ? [tools] : []));
     };
-    select.addEventListener('change', teken); teken();
     const lees = () => {
       if (!select.value) return null;
+      if (weg && select.value === weg) return { driver: weg, settings: { ...huidig.settings } };   // the server restores '***' or names the driver
       const settings = {};
       for (const [k, { veld, kind }] of Object.entries(invoer)) {
         const v = veld.value.trim();
@@ -118,8 +134,9 @@
       }
       return { driver: select.value, settings };
     };
+    select.addEventListener('change', teken); teken();
     const kop = el('label', { for: select.id, className: 'bridge-kop', textContent: naam });
-    return { el: el('div', { className: 'bridge-rij' }, kop, select, velden), lees };
+    return { el: el('div', { className: 'bridge-rij' }, kop, select, velden, gereedschap), lees };
   }
 
   async function bridgeStap(mag) {
@@ -131,7 +148,7 @@
     const meter = driverRij('meter', d.drivers, cfg.meter, t('start.bridge_meter'), 'br-meter');
     const accus = d.accus.map((naam, i) => {
       const huidig = (cfg.accus || []).find(a => a.naam === naam);
-      return { naam, rij: driverRij('accus', d.drivers, huidig, naam, 'br-accu-' + i) };
+      return { naam, rij: driverRij('accus', d.drivers, huidig, naam, 'br-accu-' + i, naam) };
     });
     const zonLijst = el('div', { className: 'bridge-zon' });
     const zonRijen = [];
@@ -145,7 +162,7 @@
     const voegZonToe = huidig => {
       const naam = huidig ? huidig.naam : vrijeNaam();
       zonTeller += 1;
-      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr: naam.replace(/^zon-/, '') }), 'br-zon-' + zonTeller);
+      const rij = driverRij('zon', d.drivers, huidig, t('start.bridge_zon_naam', { nr: naam.replace(/^zon-/, '') }), 'br-zon-' + zonTeller, naam);
       const weg = el('button', { type: 'button', className: 'knop', textContent: t('start.bridge_zon_weg') });
       const wrap = el('div', {}, rij.el, weg);
       const item = { rij, wrap, naam };
@@ -170,7 +187,11 @@
       let r, antwoord;
       try { r = await post('/api/v1/bridge', body); antwoord = await r.json().catch(() => ({})); }
       catch (e) { fout.textContent = String(e.message || e); return; }
-      if (!r.ok) { fout.textContent = antwoord.fout || ('HTTP ' + r.status); return; }
+      if (!r.ok) {
+        // a saved password is not kept for a changed device: say so in the dashboard's language
+        fout.textContent = window.BridgeTools.wachtwoordOpnieuw(antwoord.fout) ? t('start.bridge_wachtwoord_opnieuw') : (antwoord.fout || ('HTTP ' + r.status));
+        return;
+      }
       bridgeMelding = t('start.bridge_opgeslagen');
       laad();
     });
@@ -204,13 +225,17 @@
     }
 
     const ingesteld = Boolean(d.config && (d.config.meter || (d.config.zon || []).length || (d.config.accus || []).length));
-    return stap(6, ingesteld || null, 'start.bridge_kop',
+    const kaart = stap(6, ingesteld || null, 'start.bridge_kop',
       tekst('start.bridge_tekst'),
       meter.el,
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_zon') }), zonLijst, el('p', { className: 'knoppen' }, plus),
       el('h3', { className: 'bridge-h', textContent: t('start.bridge_accus') }),
       ...(accus.length ? accus.map(a => a.rij.el) : [tekst('start.bridge_accu_geen')]),
-      el('p', { className: 'knoppen' }, opslaan), fout, melding, regels);
+      el('p', { className: 'knoppen' }, opslaan), fout, melding, regels,
+      window.BridgeTools.paneel(d) || el('span'));
+    // typed into, or a test or search started: the auto-refresh of app.js leaves the tab alone until the next laad()
+    for (const soort of ['input', 'change', 'click']) kaart.addEventListener(soort, e => { if (soort !== 'click' || e.target.closest('button')) formBezet = true; });
+    return kaart;
   }
 
   async function profielStap(klaar, mag) {
@@ -249,6 +274,7 @@
   }
 
   async function laad() {
+    formBezet = false;
     const [sturing, status] = await Promise.all([haal('/api/sturing'), haal('/api/status')]);
     const staat = id => (status.controles.find(c => c.id === id) || {}).staat;
     const kaarten = [];
@@ -299,5 +325,7 @@
     $('start-stappen').replaceChildren(...kaarten);
     $('start-sub').textContent = t('start.sub');
   }
-  window.Start = { laad };
+  // the auto-refresh of app.js: never the settings form, and Start only while its bridge form is untouched
+  const magVerversen = tab => tab !== 'instellingen' && !(tab === 'start' && formBezet);
+  window.Start = { laad, bezet: () => formBezet, magVerversen };
 })();

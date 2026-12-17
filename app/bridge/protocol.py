@@ -61,7 +61,7 @@ class Container:
     def __repr__(self) -> str:
         return f'Container({self.url!r})'
 
-    def _call(self, method: str, path: str, body: dict | None) -> dict:
+    def _call(self, method: str, path: str, body: dict | None, timeout: float | None = None) -> dict:
         if not path.startswith('/'):
             raise ContainerError('path must start with /')
         data = None if body is None else json.dumps(body).encode('utf-8')
@@ -69,20 +69,21 @@ class Container:
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(self.url + path, data=data, headers=headers, method=method)
+        timeout = self.timeout if timeout is None else timeout
         try:
-            with OPENER.open(request, timeout=self.timeout) as response:
+            with OPENER.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_ANSWER_BYTES + 1)
         except urllib.error.HTTPError as e:
             raise ContainerError(_describe_http_error(e), e.code) from None
         except urllib.error.URLError as e:
             reason = e.reason
             if isinstance(reason, TimeoutError):
-                raise ContainerError(f'container did not answer within {self.timeout:g} s') from None
+                raise ContainerError(f'container did not answer within {timeout:g} s') from None
             if isinstance(reason, ConnectionRefusedError):
                 raise ContainerError('connection to the container refused') from None
             raise ContainerError(f'container not reachable: {type(reason).__name__}') from None
         except TimeoutError:
-            raise ContainerError(f'container did not answer within {self.timeout:g} s') from None
+            raise ContainerError(f'container did not answer within {timeout:g} s') from None
         except http.client.HTTPException as e:  # garbage instead of HTTP (BadStatusLine, IncompleteRead, ...)
             raise ContainerError(f'container sent an invalid HTTP answer ({type(e).__name__})') from None
         except DriverError as e:  # refused redirect
@@ -99,11 +100,11 @@ class Container:
             raise ContainerError('container answer is not a JSON object')
         return answer
 
-    def post(self, path: str, body: dict) -> dict:
-        return self._call('POST', path, body)
+    def post(self, path: str, body: dict, timeout: float | None = None) -> dict:
+        return self._call('POST', path, body, timeout)
 
-    def get(self, path: str) -> dict:
-        return self._call('GET', path, None)
+    def get(self, path: str, timeout: float | None = None) -> dict:
+        return self._call('GET', path, None, timeout)
 
 
 def iso(now: datetime) -> str:

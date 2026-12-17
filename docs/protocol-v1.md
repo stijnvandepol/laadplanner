@@ -2,7 +2,7 @@
 
 The container never talks to batteries or Homey. A link (the script `homey/Accu-Uitvoerder.js`, the bridge in `app/bridge/`,
 or a future Homey app) measures, asks the container what to do and executes the answer after its own safety checks. All calls
-carry `Authorization: Bearer <token>`; they are `POST` with a JSON body, except `GET /api/v1/bridge`. Field names are
+carry `Authorization: Bearer <token>`; they are `POST` with a JSON body, except `GET /api/v1/bridge` and `GET /api/v1/bridge/job`. Field names are
 Dutch, as in the code.
 
 ## `POST /api/v1/stap` (every quarter hour)
@@ -45,12 +45,59 @@ command, set up in the dashboard (tab Start, step *Zonder Homey*). Answer:
 
 - `config`: `null` when nothing is set up, otherwise `meter` (`null` or `{driver, settings}`), `zon` (list of `naam`,
   `driver`, `settings`) and `accus` (list of `naam`, `driver`, `settings`, `max_w` or `null`). The settings are
-  complete, passwords included; the dashboard gets a masked copy at `GET /api/bridge` instead.
+  complete, passwords included; the dashboard gets a masked copy at `GET /api/bridge` instead. An item may carry
+  `geheim`: the list of its setting keys that are secret (password-kind, a custom driver's key that looks secret, or
+  secret when it was saved before). The container keeps them masked towards the dashboard even if a later report
+  describes the field differently; the bridge may ignore it. The dashboard copy never contains `geheim`.
 - `min`: per controlled battery `naam` -> reserve in percent, from the household profile.
 - `max_w`: per controlled battery `naam` -> power limit in W, from the profile; a battery's own `max_w` can only lower it.
 
 The container only stores and serves this; it never contacts a device. A bridge that cannot fetch it keeps using the
-copy it stored.
+copy it stored. The dashboard saves the configuration with `POST /api/v1/bridge` (password and `X-Laadplanner: 1`): a
+`***` keeps the stored value only when the device's driver, name and every other setting are unchanged; otherwise the
+save is refused with 400 ("Vul het wachtwoord opnieuw in: ...") and nothing is stored. This call and the job poll below count as the bridge's last contact (`bridge_gezien` at
+`GET /api/bridge`, written at most once a minute).
+
+## `POST /api/v1/bridge/drivers` (bridge only)
+
+`Authorization: Bearer <token>`. The bridge reports its custom drivers (the files in its drivers folder) when they
+change and at least hourly. Body: `drivers` (object: driver name -> `{rol, velden, zoeken}`; `rol` is `meter`, `solar`
+or `battery`, `velden` a list of `{key, label, kind, default, required}` with `kind` one of `text`, `number`,
+`password`, `zoeken` whether the driver can search), `fouten` (list of `{bestand, fout}`: files that could not be
+loaded) and `versie` (text). Answer: `{"ok": true}`. The container checks everything it receives (names, sizes, kinds),
+leaves out a driver that does not pass and lists it under `fouten`; only a malformed body gives 400. It stores data only
+and never loads or runs a driver. A reported driver is never marked verified. A built-in driver name cannot be reported.
+
+## Jobs: test a device, search for devices (additive)
+
+The dashboard asks the bridge to read a device once (`test`) or to search the network (`zoek`). It never writes to a
+device. One job at a time; a new one replaces the previous one. A job the bridge did not fetch within 60 seconds after
+it was asked for is `verlopen`; a job it fetched (`bezig`) has 45 seconds from the fetch (`JOB_BUSY_S`, longer than the
+longest job the bridge can run) before it is `verlopen`.
+
+Dashboard (behind the password; the `POST` also needs the header `X-Laadplanner: 1`, and it answers 403 when no
+`DASHBOARD_WACHTWOORD` is set, as every change from the dashboard):
+
+- `POST /api/bridge/job` with `{soort: "test", slot: "meter" | "zon" | "accus", driver, naam?, settings}` or
+  `{soort: "zoek", driver}`. Answer: `{id}`. A `***` in `settings` is restored from the stored configuration of the same
+  slot, name and driver, and only when no other setting of that device changed (else 400 and the user types the
+  password again). 400 for an unknown driver, a role that does not match the slot, invalid settings, or a search on a
+  driver that cannot search.
+- `GET /api/bridge/job?id=<id>`. Answer: `{staat, soort, resultaat, opgehaald}` with `staat` one of `wacht` (not
+  fetched yet), `bezig` (the bridge is working), `klaar` or `verlopen` (also for an unknown or replaced id).
+  `opgehaald` (additive) is true when the bridge fetched the job: a `verlopen` job with `opgehaald: true` reached the
+  bridge, but the device did not answer in time. `resultaat` is only set
+  when `klaar`: for a test `{ok: true, lezing: {key: number|null}, ms}` (only the read keys of the slot's role) or
+  `{ok: false, fout}`; for a search `{ok: true, gevonden: [{naam, host, info}], ms}` or `{ok: false, fout}`. Texts are
+  scrubbed and a value that may be a secret is replaced by `***`. The settings never come back.
+
+Bridge (bearer token):
+
+- `GET /api/v1/bridge/job`. Answer `{job: null}` or `{job: {id, soort, driver, slot, settings}}`. A job is handed out
+  once (it becomes `bezig`) and its settings leave the database at that moment.
+- `POST /api/v1/bridge/job` with `{id, ok, resultaat?, fout?}`: the result of the job it fetched, `resultaat` as
+  `{lezing, ms}` or `{gevonden, ms}`. Answer `{ok: true, bewaard: true|false}`; `bewaard` is false for another id, a job
+  that was not fetched, already finished or expired.
 
 ## Errors and fallback
 

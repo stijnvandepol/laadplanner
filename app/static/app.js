@@ -573,5 +573,8 @@
     return uitAdres();
   }
   eersteTab().then(toon);
-  setInterval(() => { if (!document.hidden && actief !== 'instellingen') toon(actief); }, 60000);
+  // not under a form: a refresh would throw away what is typed (Start: only once the bridge form was touched or a test ran)
+  // start.js decides (it may have failed to load: then at least never the settings form)
+  const magVerversen = tab => (window.Start && typeof window.Start.magVerversen === 'function' ? window.Start.magVerversen(tab) : tab !== 'instellingen');
+  setInterval(() => { if (!document.hidden && magVerversen(actief)) toon(actief); }, 60000);
 })();

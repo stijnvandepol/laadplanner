@@ -53,6 +53,45 @@ def scrub(text: str) -> str:
     return _URL.sub(_scrub_url, str(text))
 
 
+# control characters, C1 controls, zero-width and bidirectional formatting characters, line/paragraph separators
+UNSAFE = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+MAX_FOUND = 20  # devices one search may return
+
+
+def safe_text(value, limit: int) -> str:
+    """Plain text for the dashboard: an exact ``str`` only (else ''), URLs scrubbed, control and direction characters
+    replaced by a space, at most ``limit`` characters."""
+    if type(value) is not str:
+        return ''
+    return UNSAFE.sub(' ', scrub(value[: limit * 4]))[:limit].strip()
+
+
+def clean_found(raw) -> list[dict] | None:
+    """A ``discover()`` result as ``[{naam, host, info}]``: at most MAX_FOUND entries with a host, bounded plain text.
+    None stays None (the driver cannot search); anything else that is not a list raises DriverError. Exact types only
+    (``type(x) is dict``, ``dict.get``), so no method of a driver's own subclass runs here."""
+    if raw is None:
+        return None
+    if type(raw) not in (list, tuple):
+        raise DriverError('discover() must return a list')
+    out = []
+    for item in raw[: MAX_FOUND * 10]:
+        if type(item) is not dict:
+            continue
+        host = safe_text(dict.get(item, 'host'), 100)
+        if host:
+            out.append(
+                {
+                    'naam': safe_text(dict.get(item, 'naam'), 60),
+                    'host': host,
+                    'info': safe_text(dict.get(item, 'info'), 200),
+                }
+            )
+        if len(out) >= MAX_FOUND:
+            break
+    return out
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         fp.close()
@@ -129,6 +168,12 @@ class Driver:
         """Batteries only: + = charging, - = discharging, 0 = hold."""
         raise DriverError('this driver cannot set power')
 
+    @classmethod
+    def discover(cls) -> list[dict] | None:
+        """Devices of this kind found on the local network as ``[{'naam': str, 'host': str, 'info': str}]`` (at most
+        MAX_FOUND, bounded in time), or None when the driver cannot search. Never writes to a device."""
+        return None
+
 
 def field(key: str, label: str, kind: str = 'text', default=None, required: bool = True) -> dict:
     return {'key': key, 'label': label, 'kind': kind, 'default': default, 'required': required}
@@ -145,9 +190,48 @@ REGISTRY: dict[str, type[Driver]] = {
 }
 
 
+# Custom drivers loaded by the bridge from its drivers folder (see custom.py); built-ins always win a name.
+_custom: dict[str, type[Driver]] = {}
+
+
+def set_custom(result_registry: dict[str, type[Driver]] | None) -> None:
+    """Replace the loaded custom drivers (a ``custom.LoadResult.registry``)."""
+    global _custom
+    _custom = dict(result_registry or {})
+
+
+def registry() -> dict[str, type[Driver]]:
+    """Built-in drivers plus the loaded custom ones; a built-in wins a name."""
+    return {**_custom, **REGISTRY}
+
+
+def _searches(cls: type[Driver]) -> bool:
+    own = getattr(cls, 'SEARCHES', None)  # set by the guard from the class it wraps
+    if own is not None:
+        return bool(own)
+    return getattr(cls.discover, '__func__', None) is not Driver.discover.__func__
+
+
+def catalogue(reg: dict[str, type[Driver]] | None = None) -> dict[str, dict]:
+    """Per driver: role, verified on hardware, custom or built-in, its settings fields and whether it can search."""
+    reg = registry() if reg is None else reg
+    return {
+        name: {
+            'rol': cls.ROLE,
+            'verified': bool(cls.TESTED),
+            'eigen': name not in REGISTRY,
+            'velden': cls.describe(),
+            'zoeken': _searches(cls),
+        }
+        for name, cls in sorted(reg.items())
+    }
+
+
 def make(name: str, settings: dict) -> Driver:
     try:
-        cls = REGISTRY[name]
-    except KeyError:
+        cls = registry()[name]
+    except (KeyError, TypeError):
         raise DriverError(f'unknown driver: {name}') from None
+    if getattr(cls, 'VALIDATES', False):  # a custom driver with its own validate: those checks first, under its guard
+        cls.validate(dict(settings or {}))
     return cls(settings)
