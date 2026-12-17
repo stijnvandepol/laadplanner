@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-17
+
 ### Added
 - Custom bridge drivers: `*.py` files in the bridge's drivers folder (`BRIDGE_DRIVERS`, default `/data/drivers`, so
   `./data-bridge/drivers/` in the compose example). The bridge rescans the folder, reloads a file only when its content
