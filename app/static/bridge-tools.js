@@ -111,7 +111,7 @@
       lopend = null;
       const tekst = String(e.message || e);
       status.textContent = '';
-      uit.replaceChildren(fout(tekst.startsWith(WACHTWOORD_OPNIEUW) ? t('bt.wachtwoord_opnieuw') : t('bt.niet_gestart', { fout: tekst })));
+      uit.replaceChildren(fout(wachtwoordOpnieuw(tekst) ? t('bt.wachtwoord_opnieuw') : t('bt.niet_gestart', { fout: tekst })));
       return;
     }
     const begin = Date.now();
@@ -244,5 +244,7 @@
     return el('div', { className: 'bt-paneel' }, ...delen);
   }
 
-  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, pollFout, toonPaneel, gereedschap, paneel, stop };
+  // the server refused because a saved password would go to a changed device (a test or a save)
+  const wachtwoordOpnieuw = tekst => typeof tekst === 'string' && tekst.startsWith(WACHTWOORD_OPNIEUW);
+  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, pollFout, toonPaneel, gereedschap, paneel, stop, wachtwoordOpnieuw };
 })();

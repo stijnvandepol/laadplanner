@@ -385,6 +385,20 @@ def _changed_with_secret(stored: Any, slot: str, item: dict) -> bool:
     return any(k not in settings or k not in before or not _same_value(settings[k], before[k]) for k in keys)
 
 
+def refuse_changed_secrets(payload: Any, stored: dict | None) -> None:
+    """Raise Invalid(SECRET_RETYPE) when any meter, solar or battery item holds a '***' while another of its settings,
+    its driver or its name differs from the stored device: a saved secret never goes to a changed device (someone
+    with the dashboard password could point it at their own host). A retyped password has no '***' and passes."""
+    if not isinstance(payload, dict):
+        return
+    items = [('meter', payload.get('meter'))] if isinstance(payload.get('meter'), dict) else []
+    for slot in ('zon', 'accus'):
+        if isinstance(payload.get(slot), list):
+            items += [(slot, x) for x in payload[slot] if isinstance(x, dict)]
+    if any(_changed_with_secret(stored, slot, item) for slot, item in items):
+        raise Invalid(SECRET_RETYPE)
+
+
 def restore_masked(payload: dict, stored: dict | None) -> dict:
     """The form payload with '***' put back to the stored value of the same slot and key, so the dashboard can
     save without having to know the passwords. A '***' without a stored value for that slot, key and driver is

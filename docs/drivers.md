@@ -164,9 +164,10 @@ previous test is still stuck in `read()` answers `driver still busy` at once (no
 
 About saved passwords: when a test would need a password that is stored (the form shows `***`), the test only uses
 the stored one when every other setting of that device is unchanged. If you changed the address or any other value,
-type the password again; a saved password is never sent to a different address behind your back. (Saving the form
-with a changed address does keep the stored password: that is an explicit save by you.) If a changed driver file no
-longer has a password field, the form asks for the value again.
+type the password again; a saved password is never sent to a different address behind your back. Saving works the
+same way: a `***` is kept only for an unchanged device, so a save with a changed address and `***` is refused until
+you type the password again. If a changed driver file no longer has a password field, the form asks for the value
+again.
 
 ## The guard and its limits
 

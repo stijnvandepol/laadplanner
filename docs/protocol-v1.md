@@ -53,7 +53,9 @@ command, set up in the dashboard (tab Start, step *Zonder Homey*). Answer:
 - `max_w`: per controlled battery `naam` -> power limit in W, from the profile; a battery's own `max_w` can only lower it.
 
 The container only stores and serves this; it never contacts a device. A bridge that cannot fetch it keeps using the
-copy it stored. This call and the job poll below count as the bridge's last contact (`bridge_gezien` at
+copy it stored. The dashboard saves the configuration with `POST /api/v1/bridge` (password and `X-Laadplanner: 1`): a
+`***` keeps the stored value only when the device's driver, name and every other setting are unchanged; otherwise the
+save is refused with 400 ("Vul het wachtwoord opnieuw in: ...") and nothing is stored. This call and the job poll below count as the bridge's last contact (`bridge_gezien` at
 `GET /api/bridge`, written at most once a minute).
 
 ## `POST /api/v1/bridge/drivers` (bridge only)

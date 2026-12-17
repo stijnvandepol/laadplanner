@@ -378,6 +378,7 @@
   "start.bridge_zon_weg": "Remove",
   "start.bridge_opslaan": "Save bridge",
   "start.bridge_opgeslagen": "Saved.",
+  "start.bridge_wachtwoord_opnieuw": "Not saved: enter the password again. You changed a setting of a device (such as the address), and a saved password is only kept with exactly the saved settings.",
   "start.bridge_accu_geen": "The profile has no batteries to control.",
   "start.bridge_niet_beschikbaar": "The bridge settings could not be loaded. Try again later; the other steps work as usual.",
   "start.bridge_regels": "Put these lines in your .env (next to docker-compose.yml) and remove the comment marks from the bridge service in docker-compose.yml; it reads BRIDGE_URL, BRIDGE_TOKEN and BRIDGE_LIVE from .env. The token appears after a click:",

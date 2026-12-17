@@ -240,6 +240,27 @@ class Unit(unittest.TestCase):
         later = stored(report(my_bat={'rol': 'battery', 'velden': as_number}))
         self.assertEqual(bridgeconf.settings_for_dashboard(config, later)['accus'][0]['settings']['secret'], '***')
 
+    def test_save_gate_covers_meter_and_solar_too(self):
+        stored_cfg = {
+            'meter': {'driver': 'my_meter', 'settings': {'host': 'h', 'secret': 'pw'}},
+            'zon': [{'naam': 'zon-1', 'driver': 'my_sun', 'settings': {'host': 'h', 'secret': 'pw'}}],
+            'accus': [],
+        }
+        same_meter = {'driver': 'my_meter', 'settings': {'host': 'h', 'secret': '***'}}
+        same_sun = {'naam': 'zon-1', 'driver': 'my_sun', 'settings': {'host': 'h', 'secret': '***'}}
+        bridgeconf.refuse_changed_secrets({'meter': same_meter, 'zon': [same_sun]}, stored_cfg)  # unchanged: fine
+        retyped = {**same_meter, 'settings': {'host': 'x', 'secret': 'new'}}
+        bridgeconf.refuse_changed_secrets({'meter': retyped}, stored_cfg)  # a retyped password passes
+        for payload in (
+            {'meter': {**same_meter, 'settings': {'host': 'x', 'secret': '***'}}},
+            {'meter': {**same_meter, 'driver': 'other'}},
+            {'zon': [{**same_sun, 'settings': {'secret': '***'}}]},  # a setting removed
+            {'zon': [{**same_sun, 'naam': 'zon-2'}]},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(bridgeconf.Invalid) as ctx:
+                bridgeconf.refuse_changed_secrets(payload, stored_cfg)
+            self.assertEqual(str(ctx.exception), bridgeconf.SECRET_RETYPE)
+
     def test_later_report_cannot_expose_a_saved_secret(self):
         cat = stored(report())
         config = bridgeconf.clean(
@@ -407,6 +428,36 @@ class Http(unittest.TestCase):
         self.assertEqual(self.save(masked)[0], 200)
         _, bridge = self.call('GET', '/api/v1/bridge', token=True)
         self.assertEqual(bridge['config']['accus'][0]['settings']['secret'], 'pw')
+
+    def bridge_settings(self):
+        return self.call('GET', '/api/v1/bridge', token=True)[1]['config']['accus'][0]['settings']
+
+    def test_a_saved_secret_never_goes_to_a_changed_device_on_save(self):
+        self.post_report(report())
+        self.save(self.ACCU)
+        masked = self.view()['config']
+        moved = {'accus': [{**masked['accus'][0], 'settings': {'host': 'attacker.example', 'secret': '***'}}]}
+        status, answer = self.save(moved)
+        self.assertEqual(status, 400, answer)
+        self.assertEqual(answer['fout'], bridgeconf.SECRET_RETYPE)
+        self.assertEqual(self.bridge_settings(), {'host': 'h', 'secret': 'pw'})  # nothing stored
+        # another driver or another name with '***' is refused too
+        for item in ({**moved['accus'][0], 'settings': {'host': 'h', 'secret': '***'}, 'naam': 'accu-2'},):
+            self.assertEqual(self.save({'accus': [item]})[0], 400)
+        self.assertEqual(self.bridge_settings(), {'host': 'h', 'secret': 'pw'})
+
+    def test_an_unchanged_device_saves_and_keeps_its_secret(self):
+        self.post_report(report())
+        self.save(self.ACCU)
+        self.assertEqual(self.save(self.view()['config'])[0], 200)
+        self.assertEqual(self.bridge_settings(), {'host': 'h', 'secret': 'pw'})
+
+    def test_a_changed_device_with_a_retyped_password_saves(self):
+        self.post_report(report())
+        self.save(self.ACCU)
+        retyped = {'accus': [{'naam': 'accu-1', 'driver': 'my_bat', 'settings': {'host': 'new-host', 'secret': 'pw2'}}]}
+        self.assertEqual(self.save(retyped)[0], 200)
+        self.assertEqual(self.bridge_settings(), {'host': 'new-host', 'secret': 'pw2'})
 
     def test_config_of_a_driver_that_is_no_longer_reported_still_loads_and_can_be_removed(self):
         self.post_report(report())

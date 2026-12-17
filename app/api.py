@@ -509,13 +509,15 @@ def api_bridge_dashboard():
 
 
 def api_bridge_zet(p):
-    """From the dashboard: store the bridge configuration (a '***' keeps the stored password)."""
+    """From the dashboard: store the bridge configuration (a '***' keeps the stored password, only for an unchanged
+    device)."""
     with _lock, db() as con:
         _purge_job(con)
         names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
         stored = kv_lees(con, 'bridge_config')[0]
         reported = (kv_lees(con, 'bridge_drivers')[0] or {}).get('drivers')
         try:
+            bridgeconf.refuse_changed_secrets(p, stored)  # as for a test job: never a saved secret to a changed device
             config = bridgeconf.clean(bridgeconf.restore_masked(p, stored), names, reported, stored)
         except bridgeconf.Invalid as e:
             raise control.BadRequest(str(e)) from e

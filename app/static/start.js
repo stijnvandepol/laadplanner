@@ -187,7 +187,11 @@
       let r, antwoord;
       try { r = await post('/api/v1/bridge', body); antwoord = await r.json().catch(() => ({})); }
       catch (e) { fout.textContent = String(e.message || e); return; }
-      if (!r.ok) { fout.textContent = antwoord.fout || ('HTTP ' + r.status); return; }
+      if (!r.ok) {
+        // a saved password is not kept for a changed device: say so in the dashboard's language
+        fout.textContent = window.BridgeTools.wachtwoordOpnieuw(antwoord.fout) ? t('start.bridge_wachtwoord_opnieuw') : (antwoord.fout || ('HTTP ' + r.status));
+        return;
+      }
       bridgeMelding = t('start.bridge_opgeslagen');
       laad();
     });

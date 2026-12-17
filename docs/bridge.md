@@ -128,10 +128,11 @@ bridge asks the container for a job between its ticks. A job the bridge does not
 says the device did not answer in time. The panel *Eigen drivers* (*Custom drivers*) in the step *Zonder Homey*
 (*Without Homey*) also says when the bridge was last seen: it counts every configuration fetch and job poll.
 
-- **A saved password and a test.** The form shows a saved password as `***`. A test restores the stored password only
-  when every other setting of that device is unchanged. Changed the address or another value? Type the password again
-  for the test. (Saving the form with a new address keeps the stored password: that is your explicit action.) If a
-  changed driver file no longer has the password field, the form asks again.
+- **A saved password, a test and a save.** The form shows a saved password as `***`. A test, and saving the form,
+  keep the stored password only when every other setting of that device (and its driver and name) is unchanged.
+  Changed the address or another value? Type the password again, for the test and for the save; otherwise the save
+  is refused and nothing is stored. So nobody with the dashboard password can send a saved password to another
+  address. If a changed driver file no longer has the password field, the form asks again.
 - **Marstek search needs host networking on Linux.** The search sends a UDP broadcast to the local network. With the
   default Docker bridge network on Linux, and with Docker Desktop on macOS or Windows, the broadcast does not reach your
   LAN. Use `network_mode: host` for the bridge on Linux (step 3), or type the address of the battery yourself. The

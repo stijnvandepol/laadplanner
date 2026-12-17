@@ -378,6 +378,7 @@
   "start.bridge_zon_weg": "Verwijderen",
   "start.bridge_opslaan": "Bridge opslaan",
   "start.bridge_opgeslagen": "Opgeslagen.",
+  "start.bridge_wachtwoord_opnieuw": "Niet opgeslagen: vul het wachtwoord opnieuw in. Je hebt een instelling van een apparaat gewijzigd (zoals het adres) en een opgeslagen wachtwoord gaat alleen mee met precies de opgeslagen instellingen.",
   "start.bridge_accu_geen": "Het profiel heeft geen accu's om aan te sturen.",
   "start.bridge_niet_beschikbaar": "De instellingen van de bridge konden niet worden geladen. Probeer het later opnieuw; de andere stappen werken gewoon.",
   "start.bridge_regels": "Zet deze regels in je .env (naast docker-compose.yml) en haal de commentaartekens weg bij de service bridge in docker-compose.yml; die leest BRIDGE_URL, BRIDGE_TOKEN en BRIDGE_LIVE uit .env. Het token verschijnt na een klik:",

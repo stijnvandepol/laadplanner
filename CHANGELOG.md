@@ -44,6 +44,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The driver template has no `NAME` (the file name is the name), so two copies no longer clash; the demo meter also
   catches a garbled HTTP answer. Docs: `geheim` in `GET /api/v1/bridge`, `BRIDGE_DRIVERS` in the bridge's variable
   table, empty optional fields are absent from `settings`, `watt` is an int within +-100000, the English button names.
+- Saving the bridge form no longer keeps a saved `***` password for a device whose address, other setting, driver or
+  name changed: the save is refused (nothing stored) until the password is typed again, as for a test. Before, someone
+  with the dashboard password could point a device at their own host and the bridge would send it the stored secret.
 - A job poll right after an expired job was purged no longer fails when the clock stepped back; the driver report is
   written under the same lock as the other writers; the dashboard's auto-refresh survives a missing `start.js`.
 

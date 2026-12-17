@@ -306,6 +306,19 @@ test('a masked number setting round-trips from a password input; a retyped one i
   assert.strictEqual(b.saved.accus[0].settings.pin, 4321);
 });
 
+test('a save refused because a saved password would go to a changed device says so in plain words', async () => {
+  const b = await startTab({ meter: null, zon: [], accus: [{ naam: 'accu-1', driver: 'mijn_accu', settings: { host: 'h' } }] });
+  const fout = () => b.document.body.find('p').find(p => p.className === 'bridge-fout' && p.getAttribute('role') === 'alert');
+  b.routes['POST /api/v1/bridge'] = () => ({ status: 400, json: { fout: 'Vul het wachtwoord opnieuw in: een instelling van dit apparaat is gewijzigd' } });
+  b.document.body.byText('start.bridge_opslaan').find(e => e.tagName === 'BUTTON').click();
+  await b.flush();
+  assert.strictEqual(fout().textContent, 'start.bridge_wachtwoord_opnieuw');
+  b.routes['POST /api/v1/bridge'] = () => ({ status: 400, json: { fout: 'Accu accu-1: Host ontbreekt' } });
+  b.document.body.byText('start.bridge_opslaan').find(e => e.tagName === 'BUTTON').click();
+  await b.flush();
+  assert.strictEqual(fout().textContent, 'Accu accu-1: Host ontbreekt');
+});
+
 (async () => {
   let ok = 0;
   for (const [name, fn] of tests) {
