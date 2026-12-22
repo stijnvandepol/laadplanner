@@ -40,7 +40,8 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.home / 'site' / '.env').stat().st_mode), 0o600)
         self.assertNotIn(env['DASHBOARD_TOKEN'], out.stdout + out.stderr)
         # Docker makes the data folders itself: made here they would belong to a user the container cannot write as
-        self.assertEqual(sorted(p.name for p in (self.home / 'site').iterdir()), ['.env', 'docker-compose.yml'])
+        names = sorted(p.name for p in (self.home / 'site').iterdir())
+        self.assertEqual(names, ['.compose-sum', '.env', '.setup-pending', 'docker-compose.yml'])  # not started yet
 
     def test_every_site_gets_its_own_secrets(self):
         self.run_it(folder='a')
@@ -62,6 +63,7 @@ class InstallScript(unittest.TestCase):
 
     def test_a_second_run_keeps_the_settings_and_can_change_the_version(self):
         self.run_it('--link', 'bridge')
+        (self.home / 'site' / '.setup-pending').unlink()  # as after a run that finished
         before = self.env()
         self.assertEqual(self.run_it('--link', 'homey', '--password', 'anders').returncode, 0)
         self.assertEqual(self.env(), before)
@@ -70,13 +72,71 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(self.env(), {**before, 'LAADPLANNER_VERSION': '1.4.2'})
         self.assertEqual(stat.S_IMODE((self.home / 'site' / '.env').stat().st_mode), 0o600)
 
-    def test_a_changed_compose_file_is_kept_as_a_backup(self):
+    def test_a_compose_file_changed_by_hand_is_only_replaced_when_asked(self):
         self.run_it()
         compose = self.home / 'site' / 'docker-compose.yml'
         compose.write_text('mine: 1\n', encoding='utf-8')
-        self.run_it()
+        out = self.run_it()
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('--replace-compose', out.stderr)
+        self.assertEqual(compose.read_text(encoding='utf-8'), 'mine: 1\n')
+        self.assertEqual(self.run_it('--replace-compose').returncode, 0)
         self.assertEqual([p.read_text() for p in compose.parent.glob('*.bak')], ['mine: 1\n'])
         self.assertIn('services:', compose.read_text(encoding='utf-8'))
+
+    def test_its_own_compose_file_is_renewed_without_asking(self):
+        older = self.home / 'older.yml'
+        older.write_text('services: {}\n', encoding='utf-8')
+        self.run_it(LAADPLANNER_COMPOSE=str(older))
+        self.assertEqual(self.run_it().returncode, 0)
+        self.assertIn('laadplanner', (self.home / 'site' / 'docker-compose.yml').read_text(encoding='utf-8'))
+
+    def test_an_installation_without_env_keeps_its_token(self):
+        # up to 1.3.0 .env was optional: the token is in the database, and a new one would lock out the link
+        (self.home / 'site' / 'data').mkdir(parents=True)
+        (self.home / 'site' / 'data' / 'accu.db').write_bytes(b'x')
+        out = self.run_it('--link', 'bridge')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.env(), {})
+        self.assertFalse((self.home / 'site' / '.setup-pending').exists())
+
+    def fake_docker(self, pull_works):
+        """A docker and curl that only write down what they are asked."""
+        folder = self.home / 'bin'
+        folder.mkdir(exist_ok=True)
+        log = self.home / 'calls'
+        docker = f'#!/bin/sh\necho "docker $*" >> {log}\ncase "$*" in *pull*) exit {0 if pull_works else 1};; esac\n'
+        (folder / 'docker').write_text(docker)
+        (folder / 'curl').write_text(f'#!/bin/sh\necho "curl $*" >> {log}\n')
+        for name in ('docker', 'curl'):
+            (folder / name).chmod(0o755)
+        return log
+
+    def test_a_first_run_that_failed_is_finished_by_the_next_one(self):
+        profile = self.home / 'home.json'
+        profile.write_text('{}', encoding='utf-8')
+        env = {**os.environ, 'LAADPLANNER_COMPOSE': str(ROOT / 'docker-compose.yml')}
+        env = {k: v for k, v in env.items() if k not in ('LAADPLANNER_PASSWORD', 'LAADPLANNER_NO_PULL')}
+        env['PATH'] = f'{self.home / "bin"}:{env["PATH"]}'
+        command = [BASH, str(ROOT / 'install.sh'), '--yes', '--dir', str(self.home / 'site'), '--link', 'bridge']
+        command += ['--profile', str(profile)]
+        run = lambda: subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)  # noqa: E731
+        self.fake_docker(pull_works=False)
+        self.assertNotEqual(run().returncode, 0)
+        first = self.env()
+        log = self.fake_docker(pull_works=True)
+        out = run()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.env(), first)
+        calls = log.read_text()
+        self.assertIn('/api/wizard', calls)
+        self.assertIn('/api/instellingen', calls)
+        self.assertNotIn(first['DASHBOARD_WACHTWOORD'], calls)  # not visible in the list of processes
+        self.assertIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
+        self.assertFalse((self.home / 'site' / '.setup-pending').exists())
+        log.unlink()
+        self.assertEqual(run().returncode, 0)  # a third run is an update: settings stay
+        self.assertNotIn('/api/instellingen', log.read_text())
 
     def test_refuses_what_it_cannot_use_and_writes_nothing(self):
         for bad in (
@@ -86,6 +146,7 @@ class InstallScript(unittest.TestCase):
             ('--port', '0'),
             ('--lat', 'noord'),
             ('--version', 'latest'),
+            ('--version', '1.3.0'),
             ('--profile', '/does/not/exist'),
             ('--password', 'a b$c'),
             ('--password', 'a\nBRIDGE_LIVE=1'),

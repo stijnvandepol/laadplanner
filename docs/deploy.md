@@ -37,8 +37,10 @@ bash install.sh
 ```
 
 `bash install.sh --help` lists the options. It writes `docker-compose.yml` and `.env` (readable by you only) in
-`./laadplanner`, makes a password and a token, starts the containers and waits until they answer. Run it again to update.
-It never overwrites `.env`, and never sets a battery to live.
+`./laadplanner`, makes a password and a token, starts the containers and waits until they answer. Run it again to update,
+or to finish a run that stopped halfway. It never overwrites `.env`, and never sets a battery to live. A
+`docker-compose.yml` that you changed yourself (or from before 1.4.0) it leaves alone and says so; `--replace-compose`
+replaces it and keeps yours as `.bak`.
 
 ## Several sites
 
@@ -66,7 +68,8 @@ with Homey. After this the wizard is waiting with the profile filled in; what is
 - [ ] Marstek app: firmware noted, Local API on, port 30000, the right power (800 W on a normal socket).
 - [ ] No other program controls the battery: Homey app, Home Assistant, a schedule in the Marstek app.
 - [ ] P1 meter: local API on, and it shows a current per phase. Without that there is no charging from the grid.
-- [ ] Meter cupboard: main fuse noted, and the phase of each battery filled in.
+- [ ] Meter cupboard: main fuse filled in (also 16 or 20 A). The phase of each battery only if it is certain: a wrong phase
+      takes away the protection of the busy one.
 - [ ] *Test dit apparaat* gives the same level and power as the app, for every device.
 - [ ] The last screen of the wizard is green. The site stays on trial.
 - [ ] After a few days: the checks of the [first live run](bridge.md#the-first-live-run-marstek), then live.
@@ -76,8 +79,10 @@ with Homey. After this the wizard is waiting with the profile filled in; what is
 
 - **Update:** run `bash install.sh --version 1.4.1` in the folder above `laadplanner`, first at one site, and at the
   others when that one runs well. Back: the same with the old number, and put back the backup of `data` you made before.
-- **Backup:** `docker compose stop`, copy the folder (`data`, `data-bridge` and `.env`), `docker compose start`. It holds
-  secrets: store it encrypted.
+  Going back to 1.3.0 or older only works with such a backup: those cannot read a profile saved by 1.4.0.
+- **Backup:** `docker compose stop`, `sudo cp -a laadplanner laadplanner-backup` from the folder above, `docker compose
+  start`. On Linux `data` belongs to root and must stay so: the container cannot write to a folder of another user, which
+  is why the copy needs `sudo` and `-a`. The backup holds secrets: store it encrypted.
 - **From a distance:** use a VPN such as Tailscale or WireGuard and never open the port on the router.
 - **Watching:** `http://<address>:8095/health` needs no password and gives `status` `ok` or `waarschuwing`.
 

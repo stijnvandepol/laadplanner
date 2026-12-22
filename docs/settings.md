@@ -19,6 +19,7 @@ They go in `.env` next to `docker-compose.yml`; see [`.env.example`](../.env.exa
 | `DASHBOARD_LOGNIVEAU` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 | `LAADPLANNER_PORT` | `8095` | Port of the dashboard on the machine (Compose only). |
 | `LAADPLANNER_VERSION` | `latest` | Version of the image (Compose only), for example `1.4.0` to pin it. |
+| `BRIDGE_NETWORK` | *(empty)* | `host` on Linux: the bridge can then search for batteries (Compose only). |
 | `COMPOSE_PROFILES` | *(empty)* | `bridge` also starts the bridge, see [`docs/bridge.md`](bridge.md). |
 
 ## Household profile

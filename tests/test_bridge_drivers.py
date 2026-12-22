@@ -320,6 +320,13 @@ class MarstekTest(unittest.TestCase):
         with unittest_timeout(0.5), self.assertRaises(DriverError):
             d.read()
 
+    def test_waiting_for_the_right_id_does_not_spin(self):
+        self.patch(RESEND_S=0.05, OTHER_ID_S=0.3)
+        driver = self.driver(self.fake('wrong_id'))
+        with unittest.mock.patch.object(drivers.marstek_udp, '_readable', wraps=drivers.marstek_udp._readable) as look:
+            driver.set_power(0)
+        self.assertLess(look.call_count, 20)
+
     def test_ids_fit_in_sixteen_bits(self):
         fake = self.fake()
         d = self.driver(fake)

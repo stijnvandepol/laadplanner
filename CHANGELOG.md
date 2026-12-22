@@ -23,8 +23,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Fuse with several batteries (Homey script and bridge).** Each battery got all the room left on the busiest phase, so two
   on the same phase could together go past the main fuse. They now share it; with the phase filled in each uses its own.
-  A battery that goes from delivering to charging also counts the demand it was hiding. **Homey users: copy the script
+  A battery that stops delivering, or goes over to charging, counts the demand it was hiding, also for the others. **Homey users: copy the script
   again from the tab Start.** With two batteries and no phase filled in, charging can be slower than before.
+- A main fuse smaller than 25 A now counts in the Homey script and the bridge too, not only in the plan.
 - The generated Homey script now carries the power limit of the profile (`maxW`), so a battery on a normal socket stays
   at 800 W when it follows the house too.
 - `marstek_udp` with real firmware: request ids fit in 16 bits (most answers would have been refused), 2 s of rest after a
@@ -33,7 +34,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Upgrade
 - Without Homey and with a `docker-compose.yml` from before this version: take the new file and put
-  `COMPOSE_PROFILES=bridge` in `.env`. Others need nothing.
+  `COMPOSE_PROFILES=bridge` in `.env`.
+- Make a copy of `data` first if you may want to go back: 1.3.0 cannot read a profile saved by this version.
 
 ## [1.3.0] - 2026-12-17
 

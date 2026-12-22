@@ -36,7 +36,7 @@ Several independent sources; nothing was run on hardware here, so `TESTED` stays
 | Requests within ~2 s after a reply are ignored, device-wide | wait `QUIET_S` after a reply before the next request |
 | ~7% of requests over Wi-Fi get no answer | one resend within the time limit |
 | Some firmware answers only to source port 30000 | the resend goes out from port 30000 as well, when that is free |
-| `ES.GetStatus` has no `bat_power` on Venus E 3.0 firmware 148 and on 154+ | `w = pv_power - ongrid_power` |
+| `ES.GetStatus` has no `bat_power` on Venus E 3.0 firmware 148 and on 154+ | `w = -ongrid_power` |
 | Energy counters are 0 on some firmware | 0 = unknown |
 | `bat_temp` is tenths on some firmware | above 80 it is divided by ten |
 | Passive power: negative = charge, positive = discharge | confirms what the driver already did |

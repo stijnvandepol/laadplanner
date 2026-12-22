@@ -424,6 +424,7 @@ class MarstekDiscover(unittest.TestCase):
         self.assertIsNone(marstek_udp._device(b'[' * 60000, ('127.0.0.1', 30000), 1))
         ok = json.dumps({'id': 1, 'result': {'device': 'VenusE'}}).encode()
         self.assertEqual(marstek_udp._device(ok, ('127.0.0.1', 30000), 1)['naam'], 'VenusE')
+        self.assertEqual(marstek_udp._device(ok, ('127.0.0.1', 30000), 2)['naam'], 'VenusE')  # an id of its own
 
     def test_at_most_twenty(self):
         def replies(request_id):

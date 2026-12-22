@@ -48,10 +48,11 @@ goes back to watching.
 
 ## Two batteries on one fuse
 
-The script never charges past 90% of 25 A per phase. Batteries share the room on the busiest phase, because they may both
-be on it. Are they on different phases? Fill in the phase per battery (wizard, or tab *Instellingen*) and paste the
-script again; each then uses the room of its own phase. The limit of 25 A is fixed in the script (`PHASE_MAX_A`): change
-it there for a smaller fuse.
+The script never charges past 90% of the main fuse per phase, and never past 90% of 25 A with a bigger one. Batteries share the room on the busiest phase, because they may both
+be on it. Are they on different phases, and are you sure? Fill in the phase per battery (wizard, or tab *Instellingen*)
+and paste the script again; each then uses the room of its own phase. A wrong phase takes the protection away. After a
+change of the main fuse, the power limit or a phase, copy the script again: it keeps its own values (`MAIN_FUSE_A`,
+`BATTERIES`). It limits charging, not delivering to the grid.
 
 ## Weekly review
 

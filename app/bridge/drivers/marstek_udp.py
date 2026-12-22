@@ -14,7 +14,7 @@ so TESTED stays False:
 
 * sign: passive ``power`` negative = charging, positive = discharging; ``bat_power`` + = charging; ``ongrid_power``
   is the AC port, + = delivering. ``bat_power`` is absent on a Venus E 3.0 with firmware 148 (and on 154+): then
-  ``w = pv_power - ongrid_power``;
+  ``w = -ongrid_power``;
 * the request ``id`` is kept in 16 bits, and a Venus E 2.0 was seen answering with another id;
 * the device ignores requests for about 2 s after a reply, whoever asked, and loses some over Wi-Fi;
 * some firmware only answers to source port 30000;
@@ -158,7 +158,7 @@ class MarstekUdp(Driver):
                         socks.append(fixed)
                     socks[-1].sendto(payload, target)
                 until = begin + (TIMEOUT_S if again else min(RESEND_S, TIMEOUT_S))
-                for sock in _readable(socks, min(until, other_until)):
+                for sock in _readable(socks, until if other is None else min(other_until, begin + TIMEOUT_S)):
                     raw, addr = sock.recvfrom(65535)
                     reply = _reply(raw) if addr == target else None
                     if reply is None:
@@ -246,7 +246,7 @@ def _battery_power(es: dict) -> float | None:
     if power is not None:
         return power
     ongrid = number(es.get('ongrid_power'))
-    return None if ongrid is None else (number(es.get('pv_power')) or 0) - ongrid
+    return None if ongrid is None else -ongrid
 
 
 def _celsius(temp: float | None) -> float | None:
@@ -260,9 +260,13 @@ def _device(raw: bytes, addr, request_id: int) -> dict | None:
         reply = json.loads(raw.decode('utf-8'))
     except (ValueError, RecursionError):  # garbage or absurdly nested JSON: skip this reply only
         return None
-    if not isinstance(reply, dict) or reply.get('id') != request_id or not isinstance(reply.get('result'), dict):
+    if not isinstance(reply, dict) or not isinstance(reply.get('result'), dict):
         return None
     result = reply['result']
+    # a Venus E 2.0 was seen answering with an id of its own; then only a Marstek by name counts
+    name = str(result.get('device')).lower()
+    if reply.get('id') != request_id and not name.startswith(('venus', 'vns')):
+        return None
     host = str(addr[0])  # where the datagram came from; a reported ip that differs goes into info
     if not _valid_host(host):
         return None
