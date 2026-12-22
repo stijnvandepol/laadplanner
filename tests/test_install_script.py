@@ -86,6 +86,30 @@ class InstallScript(unittest.TestCase):
         self.assertEqual([p.read_text() for p in compose.parent.glob('*.bak')], ['mine: 1\n'])
         self.assertIn('services:', compose.read_text(encoding='utf-8'))
 
+    def test_a_replaced_compose_file_is_not_started_by_the_next_run_either(self):
+        self.run_it()
+        (self.home / 'site' / 'docker-compose.yml').write_text('mine: 1\n', encoding='utf-8')
+        self.run_it('--replace-compose')
+        log = self.fake_docker(pull_works=True)
+        env = {**os.environ, 'LAADPLANNER_COMPOSE': str(ROOT / 'docker-compose.yml')}
+        env['PATH'] = f'{self.home / "bin"}:{env["PATH"]}'
+        command = [BASH, str(ROOT / 'install.sh'), '--yes', '--dir', str(self.home / 'site')]
+        run = lambda: subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)  # noqa: E731
+        for created in ('', '2020-01-01T00:00:00Z'):  # no container, or still the one from before
+            (self.home / 'created').write_text(created)
+            out = run()
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn('Not started yet', out.stdout)
+            self.assertIn('.bak', out.stdout)
+            self.assertNotIn('up -d', log.read_text())
+        for old in (self.home / 'site').glob('*.bak'):
+            old.unlink()
+        self.assertIn('Not started yet', run().stdout)  # also without the old file
+        (self.home / 'created').write_text('2099-01-01T00:00:00.5Z')  # started by hand since
+        self.assertEqual(run().returncode, 0)
+        self.assertIn('up -d', log.read_text())
+        self.assertFalse((self.home / 'site' / '.compose-check').exists())
+
     def test_its_own_compose_file_is_renewed_without_asking(self):
         older = self.home / 'older.yml'
         older.write_text('services: {}\n', encoding='utf-8')
@@ -107,9 +131,11 @@ class InstallScript(unittest.TestCase):
         folder = self.home / 'bin'
         folder.mkdir(exist_ok=True)
         log = self.home / 'calls'
-        docker = f'#!/bin/sh\necho "docker $*" >> {log}\ncase "$*" in *pull*) exit {0 if pull_works else 1};; esac\n'
+        docker = f'#!/bin/sh\necho "docker $*" >> {log}\ncase "$*" in *pull*) exit {0 if pull_works else 1};; '
+        docker += f'inspect*) cat {self.home}/created 2>/dev/null;; esac\n'
         (folder / 'docker').write_text(docker)
-        curl = f'#!/bin/sh\necho "curl $*" >> {log}\ncase "$*" in *@*) ;; */api/wizard) cat {self.home}/wizard;; esac\n'
+        curl = f'#!/bin/sh\necho "curl $*" >> {log}\ncase "$*" in *@*) ;; '
+        curl += f'*/api/wizard) cat {self.home}/wizard || exit 28;; esac\n'
         (folder / 'curl').write_text(curl)
         (self.home / 'wizard').write_text('{"bevestigd":false}')
         for name in ('docker', 'curl'):
@@ -147,6 +173,13 @@ class InstallScript(unittest.TestCase):
         self.assertNotIn('/api/instellingen', log.read_text())
         self.assertNotIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
         self.assertFalse((self.home / 'site' / '.setup-pending').exists())
+        # no answer to that question: stop, never guess that it is new
+        log.unlink()
+        (self.home / 'site' / '.setup-pending').touch()
+        (self.home / 'wizard').unlink()
+        self.assertNotEqual(run().returncode, 0)
+        self.assertNotIn('/api/instellingen', log.read_text())
+        (self.home / 'site' / '.setup-pending').unlink()
         log.unlink()
         self.assertEqual(run().returncode, 0)  # a third run is an update: settings stay
         self.assertNotIn('/api/instellingen', log.read_text())

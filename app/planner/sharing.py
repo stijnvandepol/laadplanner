@@ -13,8 +13,8 @@ from typing import Any
 
 KEY = 'ai_delen'  # in the kv table: {item: bool}; an item that is missing is shared, as before this choice existed
 ITEMS = ('verbruik', 'opwek', 'kosten', 'prijzen', 'weer', 'acties', 'installatie', 'instellingen')
-# costs divided by the price give away what the house used and generated, so they only go along with both
-NEEDS = {'kosten': ('verbruik', 'opwek')}
+# costs = (consumption - solar) x price: whoever has the costs and two of these can work out the third
+NEEDS = {'kosten': ('verbruik', 'opwek', 'prijzen')}
 JUDGED = ('verbruik', 'opwek')  # without at least one of these there is nothing to judge, and nothing is sent
 
 ALWAYS = ''  # dates and counts: without them the answer cannot be matched to a day
@@ -93,7 +93,7 @@ def filtered(data: dict[str, Any], items: frozenset[str]) -> dict[str, Any]:
         'terugblik': look_back,
         'eigenVoorspelling': [_pick(d, DAY_FIELDS, items) for d in data['eigenVoorspelling']],
     }
-    if 'verbruik' in items:
+    if {'verbruik', 'weer'} <= items:  # kWh per degree: with the consumption it gives the temperature away
         result['verbruikModel'] = data['verbruikModel']
     if 'instellingen' in items:
         for part in ('instellingen', 'grenzen'):

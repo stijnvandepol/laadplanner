@@ -278,8 +278,10 @@ def api_ai():
     """Wat de weekcontrole met Claude deelt: de keuze van de gebruiker en wat er daardoor echt meegaat."""
     with db() as con:
         delen = kv_lees(con, sharing.KEY)[0]
+        homey = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
     mee = sharing.shared(delen)
     return {'claude': bool(conf.CLAUDE_API_KEY), 'model': conf.CLAUDE_MODEL, 'kan_wijzigen': bool(conf.WACHTWOORD),
+            'homey_leert': homey,   # the old script then does the review, and asks Claude itself
             'delen': [{'id': i, 'aan': aan, 'mee': i in mee, 'nodig': list(sharing.NEEDS.get(i, ()))}
                       for i, aan in sharing.choice(delen).items()]}
 
@@ -298,10 +300,11 @@ def api_ai_zet(p):
 def api_ai_voorbeeld():
     """Precies wat er nu naar Claude zou gaan. Er wordt niets verstuurd."""
     nu_ms = int(time.time() * 1000)
-    cfg, cijfers, delen = week_invoer(nu_ms)
-    if not sharing.shared(delen):
-        return {'voorbeeld': None}
-    return {'voorbeeld': weekplan.preview(delen, nu_ms, cfg, weather=sources.daily_weather(cfg), **cijfers)}
+    cfg, cijfers = week_invoer(nu_ms)
+    weer = sources.daily_weather(cfg)
+    with db() as con:
+        delen = kv_lees(con, sharing.KEY)[0]
+    return {'voorbeeld': weekplan.preview(delen, nu_ms, cfg, weather=weer, **cijfers)}
 
 def api_schaduw():
     with db() as con:

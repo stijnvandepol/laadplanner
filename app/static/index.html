@@ -144,14 +144,14 @@
         <div class="tabel-wrap" id="t-controle"></div>
       </div>
       <div class="kaart" id="kaart-ai">
-        <div class="kaart-kop"><h2 data-i18n="ai.kop">Wat deel je met de AI?</h2><span class="kaart-sub" id="ai-sub"></span></div>
+        <div class="kaart-kop"><h2 id="ai-kop" data-i18n="ai.kop">Wat deel je met de AI?</h2><span class="kaart-sub" id="ai-sub"></span></div>
         <p class="tekst" id="ai-tekst"></p>
-        <div class="formulier ai-delen" id="ai-delen"></div>
+        <div class="formulier ai-delen" id="ai-delen" role="group" aria-labelledby="ai-kop"></div>
         <p class="knoppen"><button type="button" class="knop" id="ai-alles" data-i18n="ai.alles">Alles delen</button>
           <button type="button" class="knop" id="ai-niets" data-i18n="ai.niets">Niets delen</button>
           <button type="button" class="knop" id="ai-bekijk" aria-expanded="false" aria-controls="ai-voorbeeld" data-i18n="ai.bekijk">Bekijk wat er verstuurd wordt</button></p>
         <p class="kaart-sub" id="ai-status" role="status"></p>
-        <pre class="ai-voorbeeld" id="ai-voorbeeld" tabindex="0" hidden></pre>
+        <pre class="ai-voorbeeld" id="ai-voorbeeld" tabindex="0" role="region" aria-label="Wat er verstuurd wordt" data-i18n-aria="ai.voorbeeld" hidden></pre>
       </div>
       <div class="kaart">
         <div class="kaart-kop"><h2 data-i18n="terug.kop">Terugblik</h2><span class="kaart-sub" id="terug-sub"></span></div>

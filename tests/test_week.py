@@ -478,7 +478,8 @@ class Sharing(unittest.TestCase):
             for field, item in fields.items():
                 if item and not share[item]:
                     self.assertNotIn(field, present, share)
-            if not (share['verbruik'] and share['opwek'] and share['kosten']):
+            self.assertEqual('verbruikModel' in present, share['verbruik'] and share['weer'], share)
+            if not (share['verbruik'] and share['opwek'] and share['kosten'] and share['prijzen']):
                 self.assertFalse(present & {'kosten', 'kostenVoorspeld', 'kostenZonderAccu', 'SLIJTAGE'}, share)
                 self.assertFalse('besparing' in present, share)
                 self.assertEqual(new['SLIJTAGE'], 0.02, share)
@@ -490,11 +491,21 @@ class Sharing(unittest.TestCase):
             if not (share['verbruik'] and share['instellingen']):
                 self.assertEqual(new['VERBRUIK_FACTOR'], 1)
 
+    def test_what_is_off_cannot_be_worked_out(self):
+        """Costs = (consumption - solar) x price and consumption = base + slope x cold: never all but one."""
+        everything = dict.fromkeys(sharing.ITEMS, True)
+        for off in ('verbruik', 'opwek', 'prijzen'):
+            (_, data), _, _ = self.run_shared({**everything, off: False})
+            self.assertFalse(self.keys(data) & {'kosten', 'kostenVoorspeld', 'kostenZonderAccu', 'besparing'}, off)
+        (_, data), _, _ = self.run_shared({**everything, 'weer': False})
+        self.assertFalse(self.keys(data) & {'temp', 'straling', 'basis', 'perGraad'})
+
     def test_own_solar_scale_still_works_when_solar_is_not_shared(self):
         log = score_log()
         for d in log:
             log[d] |= {'pv': 10.0, 'vPv': 5.0, 'n': 96}
-        _, _, new = self.run_shared({'opwek': False}, log)
+        _, record, new = self.run_shared({'opwek': False}, log)
+        self.assertEqual(record['eigenBijgesteld'], ['PV_SCHAAL'])
         self.assertGreater(new['PV_SCHAAL'], 1)  # not Claude's 0.9
 
 
@@ -530,6 +541,20 @@ class SharingChoice(ServerCase):
             with self.assertRaises(control.BadRequest):
                 api.api_ai_zet(body)
         self.assertTrue(all(x['aan'] for x in api.api_ai()['delen']))
+
+    def test_an_item_unticked_while_the_weather_is_fetched_is_not_sent(self):
+        def slow_weather(_cfg):
+            api.api_ai_zet({'delen': {'opwek': False}})
+            return {}
+
+        with (
+            mock.patch.object(sources, 'daily_weather', side_effect=slow_weather),
+            mock.patch.object(conf, 'CLAUDE_API_KEY', 'geheim'),
+            mock.patch.object(week, 'ask_claude', return_value={}) as ask,
+            mock.patch.object(server.log, 'info'),
+        ):
+            ingest.weekcontrole(handmatig=True)
+        self.assertNotIn('opwek', Sharing.keys(ask.call_args.args[3]))
 
     def test_the_view_and_the_review_follow_the_choice(self):
         api.api_ai_zet({'delen': {'verbruik': False}})
@@ -595,6 +620,28 @@ class WeeklyRun(ServerCase):
             storage.kv_zet(con, 'laatste_stap', (datetime.now(UTC) - timedelta(hours=2)).isoformat())
         self.assertIsNone(self.run_review())
         self.assertIsNotNone(self.run_review(handmatig=True))  # by hand it runs anyway
+
+    def test_the_own_solar_change_is_not_logged_as_claudes(self):
+        log = score_log()
+        for d in log:
+            log[d] |= {'pv': 10.0, 'vPv': 5.0, 'n': 96}
+        with storage.db() as con:
+            storage.kv_zet(con, 'score', log)
+        advice = {'config': {'SLIJTAGE': 0.03}, 'waarom': 'x'}
+        with (
+            mock.patch.object(week, 'ask_claude', return_value=advice),
+            mock.patch.object(conf, 'CLAUDE_API_KEY', 'geheim'),
+        ):
+            self.run_review()
+        with storage.db() as con:
+            entries = storage.kv_lees(con, settings.LOG_KEY)[0]
+            stored = storage.kv_lees(con, 'config')[0]
+        self.assertEqual(
+            [(e['wie'], set(e['wijzigingen'])) for e in entries],
+            [('Claude', {'SLIJTAGE'}), ('weekcontrole', {'PV_SCHAAL'})],
+        )
+        self.assertEqual(stored['SLIJTAGE'], 0.03)
+        self.assertGreater(stored['PV_SCHAAL'], 1)
 
     def test_changes_are_logged_with_who_and_why(self):
         advice = {'config': {'SLIJTAGE': 0.03}, 'waarom': 'Kleine prijsverschillen leverden niets op.'}

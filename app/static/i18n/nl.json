@@ -688,7 +688,9 @@
   "ai.regel": "Wat je niet deelt, stelt de AI ook niet bij: daarvoor blijft de eigen berekening gelden. Datums gaan altijd mee; je naam, adres, locatie, wachtwoord en token nooit.",
   "ai.niets_gedeeld": "Nu wordt er niets verstuurd: zonder verbruik of zonne-opwek valt er niets te beoordelen.",
   "ai.alleen_lezen": "Wijzigen kan pas als DASHBOARD_WACHTWOORD is ingesteld.",
-  "ai.gaat_niet_mee": "Gaat nu niet mee: hiervoor is ook nodig: {nodig}. Kosten verraden die cijfers anders alsnog.",
+  "ai.gaat_niet_mee": "Gaat nu niet mee: hiervoor is ook nodig: {nodig}. Met de kosten erbij is het ontbrekende cijfer anders uit te rekenen.",
+  "ai.homey": "Let op: je oude Homey-script doet de weekcontrole nu zelf. Deze keuzes gelden daar niet voor.",
+  "ai.voorbeeld": "Wat er verstuurd wordt",
   "ai.bezig": "Ophalen...",
   "ai.niets_verstuurd": "Er wordt niets verstuurd.",
   "ai.opgeslagen": "Opgeslagen.",
@@ -708,5 +710,5 @@
   "ai.deel.installatie": "Installatie",
   "ai.wat.installatie": "aantal accu's, capaciteit en gemeten rendement",
   "ai.deel.instellingen": "Instellingen van de planner",
-  "ai.wat.instellingen": "de acht waarden die de AI mag bijstellen, zonder dit wijzigt de AI niets"
+  "ai.wat.instellingen": "de acht waarden die de AI mag bijstellen; zonder dit blijven die staan. Deel je verbruik, dan telt zijn verwachting daarvan wel mee in het plan"
 }

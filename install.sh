@@ -109,6 +109,7 @@ and run this again with --replace-compose: it puts the new file there, keeps you
 fi
 mv docker-compose.yml.new docker-compose.yml
 sum docker-compose.yml > .compose-sum
+[ -z "$STRANGE" ] || date -u +%Y-%m-%dT%H:%M:%S > .compose-check   # to be looked at before the first start
 
 # ---------- .env ----------
 value() { [ ! -f .env ] || sed -n "s/^$1=//p" .env | tail -n 1; }
@@ -157,6 +158,11 @@ else
       fi
     } > .env )
 fi
+if [ -f .compose-check ] && [ "$START" = 1 ] && [ -z "$STRANGE" ]; then   # replaced in an earlier run: started by hand since?
+  CREATED="$(docker inspect -f '{{.Created}}' "$(docker compose ps -a -q laadplanner 2>/dev/null)" 2>/dev/null || true)"
+  if [[ "$CREATED" > "$(cat .compose-check)" ]]; then rm -f .compose-check
+  else STRANGE=1; OLD="$(ls -t docker-compose.yml.*.bak 2>/dev/null | head -n 1 || true)"; OLD="${OLD:-your old file}"; fi
+fi
 if [ -n "$STRANGE" ]; then   # its folders and ports may be needed: starting now could begin with an empty database
   say "Not started yet. Put your own folders and ports from $OLD back in $(pwd)/docker-compose.yml, then: docker compose up -d"
   exit 0
@@ -178,9 +184,9 @@ post() {
     --data-binary "@$2" "$URL$1" >/dev/null
 }
 # set up in the dashboard already (after --no-start, say)? Then it is an existing installation.
-if [ "$NEW" = 1 ] && printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/wizard" 2>/dev/null | grep -q '"bevestigd":true'; then
-  NEW=0
-  say "This installation was set up already: its settings stay."
+if [ "$NEW" = 1 ]; then
+  STATE="$(printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/wizard")" || die "cannot see whether this installation was set up already. It runs, and nothing is changed; run this again"
+  case "$STATE" in *'"bevestigd":true'*) NEW=0; say "This installation was set up already: its settings stay." ;; esac
 fi
 if [ "$NEW" = 1 ]; then   # the wizard starts with the link that was chosen here
   printf '{"route":"%s"}' "$LINK" > .post.tmp

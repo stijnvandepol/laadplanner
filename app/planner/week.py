@@ -538,9 +538,11 @@ def review(
     forecast = _checked_days(own, advice)
     new_settings, changes = _checked_settings(settings, advice)
     asked_for_solar = bool(advice and isinstance(advice.get('config'), dict) and 'PV_SCHAAL' in advice['config'])
+    own_changes: list[str] = []  # settings the own calculation adjusted, also in a review by Claude
     if not asked_for_solar and (own_scale := _own_pv_scale(full, settings['PV_SCHAAL'])) is not None:
         new_settings, more = _checked_settings(new_settings, {'config': {'PV_SCHAAL': own_scale}})
         changes += more
+        own_changes = ['PV_SCHAAL'] if more else []
     # day factor: expected consumption divided by what the planner itself would calculate for that day
     # (hour profile x VERBRUIK_FACTOR), so the two do not count twice
     # A day whose forecast is the hour profile itself gets factor 1: the planner then applies VERBRUIK_FACTOR
@@ -575,6 +577,7 @@ def review(
         'dagen': forecast,
         'dagFactor': day_factors,
         'wijzigingen': changes,
+        'eigenBijgesteld': own_changes,
         'waarom': text('waarom', 600),
         'verbruikModel': consumption,
         'samenvatting': f'Laadplanner week: verwacht {total("verbruik")} kWh verbruik, {total("opwek")} kWh opwek, '

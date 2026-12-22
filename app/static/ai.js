@@ -17,7 +17,7 @@
   function toon(d) {
     const deelt = d.delen.some(x => x.mee);
     $('ai-sub').textContent = d.claude ? d.model : t('ai.geen_sleutel');
-    $('ai-tekst').textContent = [t(d.claude ? 'ai.uitleg' : 'ai.uitleg_geen_sleutel'), t('ai.regel'),
+    $('ai-tekst').textContent = [t(d.claude ? 'ai.uitleg' : 'ai.uitleg_geen_sleutel'), t('ai.regel'), d.homey_leert ? t('ai.homey') : '',
       deelt ? '' : t('ai.niets_gedeeld'), d.kan_wijzigen ? '' : t('ai.alleen_lezen')].filter(Boolean).join(' ');
     const had = (vakjes.find(([, v]) => v === document.activeElement) || [])[0];
     vakjes = d.delen.map(x => [x.id, el('input', { type: 'checkbox', checked: x.aan, disabled: !d.kan_wijzigen, onchange: e => zet({ [x.id]: e.target.checked }) })]);
@@ -34,25 +34,27 @@
 
   async function laad() {
     const mijn = beurt, d = await haal('/api/ai');
-    if (mijn === beurt) toon(d);     // not over a click made meanwhile
+    if (mijn !== beurt) return;      // not over a click made meanwhile
+    toon(d);
+    await voorbeeld();               // an open view never lags behind the ticks
   }
 
   async function voorbeeld() {
     const vak = $('ai-voorbeeld'), mijn = beurt;
     if (vak.hidden) return;
-    vak.textContent = t('ai.bezig');
     let tekst;
     try {
       const v = (await haal('/api/ai/voorbeeld')).voorbeeld;
       tekst = v ? v.opdracht + '\n\n' + JSON.stringify(v.gegevens, null, 2) : t('ai.niets_verstuurd');
     } catch (e) { tekst = t('fout.ophalen', { fout: e.message }); }
-    if (mijn === beurt) vak.textContent = tekst;
+    if (mijn === beurt && vak.textContent !== tekst) vak.textContent = tekst;     // the same text keeps its scroll position
   }
 
   async function zet(delen) {
     const mijn = ++beurt;
     let fout = '';
     $('ai-status').textContent = '';
+    $('ai-voorbeeld').textContent = t('ai.bezig');
     try {
       const r = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify({ delen }) });
       if (!r.ok) fout = (await r.json().catch(() => ({}))).fout || t('fout.server', { status: r.status });
@@ -61,7 +63,6 @@
     await laad().catch(() => {});    // after an error the ticks show again what is really stored
     if (mijn !== beurt) return;
     $('ai-status').textContent = fout ? t('ai.mislukt', { fout }) : t('ai.opgeslagen');
-    await voorbeeld();
   }
 
   const alles = aan => zet(Object.fromEntries(vakjes.map(([id]) => [id, aan])));
@@ -72,6 +73,7 @@
     vak.hidden = !open;
     $('ai-bekijk').setAttribute('aria-expanded', String(open));
     $('ai-bekijk').textContent = t(open ? 'ai.verberg' : 'ai.bekijk');
+    vak.textContent = t('ai.bezig');
     voorbeeld();
   });
 

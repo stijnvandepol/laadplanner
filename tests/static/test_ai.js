@@ -6,14 +6,14 @@ const { browser, load } = require('./fakedom');
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
-const NEEDS = { kosten: ['verbruik', 'opwek'] };
+const NEEDS = { kosten: ['verbruik', 'opwek', 'prijzen'] };
 
 async function open(o = {}) {
   const b = browser();
-  const s = b.server = { aan: { verbruik: true, opwek: true, kosten: true, weer: true }, weiger: false };
+  const s = b.server = { aan: { verbruik: true, opwek: true, kosten: true, weer: true, prijzen: true }, weiger: false };
   const view = () => {
     const mee = id => s.aan[id] && (NEEDS[id] || []).every(n => s.aan[n]) && (s.aan.verbruik || s.aan.opwek);
-    return { claude: o.claude !== false, model: 'claude-test', kan_wijzigen: o.kan !== false,
+    return { claude: o.claude !== false, model: 'claude-test', kan_wijzigen: o.kan !== false, homey_leert: Boolean(o.homey),
       delen: Object.keys(s.aan).map(id => ({ id, aan: s.aan[id], mee: mee(id), nodig: NEEDS[id] || [] })) };
   };
   Object.assign(b.routes, {
@@ -66,6 +66,14 @@ test('the view shows what is sent and follows a change', async () => {
   assert.ok(Object.values(b.server.aan).every(Boolean));
 });
 
+test('an open view follows a change made on another device', async () => {
+  const b = await open();
+  await b.klik('ai-bekijk');
+  b.server.aan.weer = false;
+  await b.window.AiDelen.laad();
+  assert.ok(b.id('ai-voorbeeld').textContent.includes('"weer": false'));
+});
+
 test('a refused change puts the tick back and says so', async () => {
   const b = await open();
   b.server.weiger = true;
@@ -75,7 +83,8 @@ test('a refused change puts the tick back and says so', async () => {
 });
 
 test('without a password nothing can be changed; without a key it says nothing is sent', async () => {
-  const b = await open({ kan: false, claude: false });
+  const b = await open({ kan: false, claude: false, homey: true });
+  assert.ok(b.id('ai-tekst').textContent.includes('ai.homey'));
   assert.ok(b.vak(0).disabled && b.id('ai-alles').disabled && b.id('ai-niets').disabled && !b.id('ai-bekijk').disabled);
   assert.ok(b.id('ai-tekst').textContent.includes('ai.uitleg_geen_sleutel'));
   assert.strictEqual(b.id('ai-sub').textContent, 'ai.geen_sleutel');

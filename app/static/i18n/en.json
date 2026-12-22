@@ -688,7 +688,9 @@
   "ai.regel": "What you do not share, the AI does not adjust: the own calculation stays in use for it. Dates always go along; your name, address, location, password and token never do.",
   "ai.niets_gedeeld": "Nothing is sent now: without consumption or solar generation there is nothing to judge.",
   "ai.alleen_lezen": "You can change this once DASHBOARD_WACHTWOORD is set.",
-  "ai.gaat_niet_mee": "Not sent now: this also needs: {nodig}. Costs would give those figures away.",
+  "ai.gaat_niet_mee": "Not sent now: this also needs: {nodig}. With the costs the missing figure could be worked out.",
+  "ai.homey": "Note: your old Homey script now does the weekly review itself. These choices do not apply to it.",
+  "ai.voorbeeld": "What is sent",
   "ai.bezig": "Loading...",
   "ai.niets_verstuurd": "Nothing is sent.",
   "ai.opgeslagen": "Saved.",
@@ -708,5 +710,5 @@
   "ai.deel.installatie": "Installation",
   "ai.wat.installatie": "number of batteries, capacity and measured efficiency",
   "ai.deel.instellingen": "Planner settings",
-  "ai.wat.instellingen": "the eight values the AI may adjust; without them it changes nothing"
+  "ai.wat.instellingen": "the eight values the AI may adjust; without this they stay as they are. If you share consumption, its forecast of that still counts in the plan"
 }
