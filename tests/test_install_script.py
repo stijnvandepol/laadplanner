@@ -116,8 +116,11 @@ class InstallScript(unittest.TestCase):
             out = run()
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn('Not started yet', out.stdout)
+            self.assertIn('--force-recreate', out.stdout)  # a plain `up -d` may keep the old container
             self.assertIn('.bak', out.stdout)
             self.assertNotIn('up -d', log.read_text())
+        out = subprocess.run([*command, '--no-start'], capture_output=True, text=True, env=env, timeout=60)
+        self.assertIn('Not started yet', out.stdout)  # the warning is not lost either
         for old in (self.home / 'site').glob('*.bak'):
             old.unlink()
         self.assertIn('Not started yet', run().stdout)  # also without the old file
@@ -125,6 +128,19 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(run().returncode, 0)
         self.assertIn('up -d', log.read_text())
         self.assertFalse((self.home / 'site' / '.compose-check').exists())
+
+    def test_a_replacement_that_is_cut_off_is_not_forgotten(self):
+        self.run_it()
+        site = self.home / 'site'
+        (site / 'docker-compose.yml').write_text('mine: 1\n', encoding='utf-8')
+        tools = self.home / 'tools'
+        tools.mkdir()
+        (tools / 'mv').write_text(f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n', encoding='utf-8')
+        (tools / 'mv').chmod(0o755)
+        out = self.run_it('--replace-compose', PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('services:', (site / 'docker-compose.yml').read_text(encoding='utf-8'))
+        self.assertTrue((site / '.compose-check').exists())
 
     def test_its_own_compose_file_is_renewed_without_asking(self):
         older = self.home / 'older.yml'

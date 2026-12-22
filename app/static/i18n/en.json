@@ -700,7 +700,7 @@
   "ai.deel.opwek": "Solar generation",
   "ai.wat.opwek": "kWh per day of the last 14 days, and the forecast",
   "ai.deel.kosten": "Costs and saving",
-  "ai.wat.kosten": "euros per day, with and without the battery",
+  "ai.wat.kosten": "euros per day, with and without the battery. If you share consumption, solar and prices, your costs without the battery can be estimated from those, even with this off",
   "ai.deel.prijzen": "Electricity prices",
   "ai.wat.prijzen": "your average price per day, with markup and tax",
   "ai.deel.weer": "Weather",

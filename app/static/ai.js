@@ -32,10 +32,13 @@
     $('ai-alles').disabled = $('ai-niets').disabled = !d.kan_wijzigen;
   }
 
-  async function laad() {
+  async function keuzes() {
     const mijn = beurt, d = await haal('/api/ai');
-    if (mijn !== beurt) return;      // not over a click made meanwhile
-    toon(d);
+    if (mijn === beurt) toon(d);     // not over a click made meanwhile
+  }
+
+  async function laad() {
+    await keuzes();
     await voorbeeld();               // an open view never lags behind the ticks
   }
 
@@ -60,9 +63,10 @@
       if (!r.ok) fout = (await r.json().catch(() => ({}))).fout || t('fout.server', { status: r.status });
     } catch (e) { fout = e.message; }
     if (mijn !== beurt) return;
-    await laad().catch(() => {});    // after an error the ticks show again what is really stored
+    await keuzes().catch(() => {});  // after an error the ticks show again what is really stored
     if (mijn !== beurt) return;
     $('ai-status').textContent = fout ? t('ai.mislukt', { fout }) : t('ai.opgeslagen');
+    await voorbeeld();               // last: it waits for the weather
   }
 
   const alles = aan => zet(Object.fromEntries(vakjes.map(([id]) => [id, aan])));

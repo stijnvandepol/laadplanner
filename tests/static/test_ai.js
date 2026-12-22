@@ -66,6 +66,18 @@ test('the view shows what is sent and follows a change', async () => {
   assert.ok(Object.values(b.server.aan).every(Boolean));
 });
 
+test('saved is said before the view is there, and the view loads also when the choices cannot be read again', async () => {
+  const b = await open();
+  await b.klik('ai-bekijk');
+  let klaar;
+  const echt = b.routes['GET /api/ai/voorbeeld'];
+  b.routes['GET /api/ai/voorbeeld'] = () => { klaar = b.id('ai-status').textContent; return echt(); };
+  b.routes['GET /api/ai'] = () => ({ status: 502, json: {} });
+  await b.vink(3, false);
+  assert.strictEqual(klaar, 'ai.opgeslagen');
+  assert.ok(b.id('ai-voorbeeld').textContent.includes('"weer": false'));
+});
+
 test('an open view follows a change made on another device', async () => {
   const b = await open();
   await b.klik('ai-bekijk');

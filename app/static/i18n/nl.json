@@ -700,7 +700,7 @@
   "ai.deel.opwek": "Zonne-opwek",
   "ai.wat.opwek": "kWh per dag van de laatste 14 dagen, en de verwachting",
   "ai.deel.kosten": "Kosten en besparing",
-  "ai.wat.kosten": "euro per dag, met en zonder accu",
+  "ai.wat.kosten": "euro per dag, met en zonder accu. Deel je verbruik, opwek en prijzen, dan zijn je kosten zonder accu daaruit te schatten, ook als dit uit staat",
   "ai.deel.prijzen": "Stroomprijzen",
   "ai.wat.prijzen": "je gemiddelde prijs per dag, met opslag en belasting",
   "ai.deel.weer": "Weer",

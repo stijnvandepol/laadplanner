@@ -229,9 +229,17 @@ def weekcontrole(nu_ms=None, handmatig=False):
         with db() as con:
             wie = 'Claude' if verslag['bron'].startswith('Claude') else 'weekcontrole'
             geldend = {naam: getattr(cfg, t.attr) for naam, t in week.LIMITS.items()}
+            nu_cfg = shadow.load_config(con, kv_lees, kv_zet, conf.LAT, conf.LON)
+            nu_cfg = nu_cfg.with_overrides(kv_lees(con, 'config')[0])
+            huidig = {naam: getattr(nu_cfg, t.attr) for naam, t in week.LIMITS.items()}
+            # changed by hand while the review ran: that choice stays
+            zelf = {naam for naam in week.LIMITS if huidig[naam] != geldend[naam]}
+            instellingen = {**instellingen, **{naam: huidig[naam] for naam in zelf}}
+            week.withdraw(verslag, zelf)
+            nieuw = {k: v for k, v in instellingen.items() if k not in week.LIMITS or v != huidig[k]}
             # what the own calculation adjusted is not logged as Claude's
-            eigen = {k: v for k, v in instellingen.items() if k in verslag['eigenBijgesteld']}
-            rest = {k: v for k, v in instellingen.items() if k not in eigen}
+            eigen = {k: v for k, v in nieuw.items() if k in verslag['eigenBijgesteld']}
+            rest = {k: v for k, v in nieuw.items() if k not in eigen}
             settings.write_config(con, kv_lees, kv_zet, rest, wie, verslag['waarom'], nu_ms, geldend)
             if eigen:
                 settings.write_config(con, kv_lees, kv_zet, eigen, 'weekcontrole',

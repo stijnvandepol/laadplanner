@@ -643,6 +643,27 @@ class WeeklyRun(ServerCase):
         self.assertEqual(stored['SLIJTAGE'], 0.03)
         self.assertGreater(stored['PV_SCHAAL'], 1)
 
+    def test_a_setting_changed_by_hand_during_the_review_stays(self):
+        def slow_claude(*_args, **_kwargs):  # meanwhile the user saves two settings
+            with storage.db() as con:
+                storage.kv_zet(con, 'config', {'SLIJTAGE': 0.05, 'TERUGLEVERKOSTEN': 0.12})
+            return {'config': {'SLIJTAGE': 0.03, 'VERBRUIK_FACTOR': 1.1}, 'waarom': 'x'}
+
+        with (
+            mock.patch.object(week, 'ask_claude', side_effect=slow_claude),
+            mock.patch.object(conf, 'CLAUDE_API_KEY', 'geheim'),
+        ):
+            record = self.run_review()
+        with storage.db() as con:
+            stored = storage.kv_lees(con, 'config')[0]
+            entries = storage.kv_lees(con, settings.LOG_KEY)[0]
+            weekly = storage.kv_lees(con, 'week_log')[0][-1]
+        self.assertEqual((stored['SLIJTAGE'], stored['TERUGLEVERKOSTEN'], stored['VERBRUIK_FACTOR']), (0.05, 0.12, 1.1))
+        self.assertEqual([set(e['wijzigingen']) for e in entries], [{'VERBRUIK_FACTOR'}])
+        self.assertEqual([x.split(':')[0] for x in record['wijzigingen']], ['VERBRUIK_FACTOR'])
+        self.assertNotIn('SLIJTAGE', record['samenvatting'])
+        self.assertEqual(weekly['config']['SLIJTAGE'], 0.05)
+
     def test_changes_are_logged_with_who_and_why(self):
         advice = {'config': {'SLIJTAGE': 0.03}, 'waarom': 'Kleine prijsverschillen leverden niets op.'}
         with (

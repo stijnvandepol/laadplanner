@@ -40,7 +40,8 @@ bash install.sh
 `./laadplanner`, makes a password and a token, starts the containers and waits until they answer. Run it again to update,
 or to finish a run that stopped halfway. It never overwrites `.env`, and never sets a battery to live. A
 `docker-compose.yml` that you changed yourself (or from before 1.4.0) it leaves alone and says so; `--replace-compose`
-puts the new file there, keeps yours as `.bak` and starts nothing, so you can put your own folders and ports back first.
+puts the new file there, keeps yours as `.bak` and starts nothing, so you can put your own folders and ports back first; it
+shows the command to start with then.
 
 ## Several sites
 

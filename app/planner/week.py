@@ -565,7 +565,7 @@ def review(
         values = [d[key] for d in forecast if d[key] is not None]
         return _plain(round_to(sum(values), 2 if key == 'kosten' else 0)) if values else '?'
 
-    changed = 'Bijgesteld: ' + ', '.join(changes) if changes else 'Niets gewijzigd'
+    changed = _changed_text(changes)
     week = {
         't': now_ms,
         'gemaakt': to_datetime(now_ms).strftime('%Y-%m-%dT%H:%M:%S.') + f'{now_ms % 1000:03d}Z',
@@ -584,6 +584,17 @@ def review(
         f'EUR {total("kosten")}. Vorige periode bespaard: EUR {_plain(look_back["besparing"])}. {changed} ({source}).',
     }
     return week, {**new_settings, 'dagFactor': day_factors, 't': now_ms, 'bron': source}
+
+
+def _changed_text(changes: list[str]) -> str:
+    return 'Bijgesteld: ' + ', '.join(changes) if changes else 'Niets gewijzigd'
+
+
+def withdraw(week: dict[str, Any], names: set[str]) -> None:
+    """Takes adjustments that were not applied out of the record, so it only tells what really changed."""
+    kept = [line for line in week['wijzigingen'] if line.split(':')[0] not in names]
+    week['samenvatting'] = week['samenvatting'].replace(_changed_text(week['wijzigingen']), _changed_text(kept))
+    week['wijzigingen'] = kept
 
 
 def log_entry(week: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:

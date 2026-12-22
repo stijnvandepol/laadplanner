@@ -13,7 +13,8 @@ from typing import Any
 
 KEY = 'ai_delen'  # in the kv table: {item: bool}; an item that is missing is shared, as before this choice existed
 ITEMS = ('verbruik', 'opwek', 'kosten', 'prijzen', 'weer', 'acties', 'installatie', 'instellingen')
-# costs = (consumption - solar) x price: whoever has the costs and two of these can work out the third
+# costs = (consumption - solar) x price: whoever has the costs and two of these can work out the third.
+# The other way around is accepted and said on the card: the three together roughly give the costs without battery.
 NEEDS = {'kosten': ('verbruik', 'opwek', 'prijzen')}
 JUDGED = ('verbruik', 'opwek')  # without at least one of these there is nothing to judge, and nothing is sent
 

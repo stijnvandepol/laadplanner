@@ -107,9 +107,10 @@ and run this again with --replace-compose: it puts the new file there, keeps you
   cp docker-compose.yml "$OLD"
   say "docker-compose.yml is renewed; the old one is $OLD"
 fi
+# to be looked at before the first start; noted before the file is replaced, so a run that is cut off cannot forget it
+[ -z "$STRANGE" ] || date -u +%Y-%m-%dT%H:%M:%S > .compose-check
 mv docker-compose.yml.new docker-compose.yml
 sum docker-compose.yml > .compose-sum
-[ -z "$STRANGE" ] || date -u +%Y-%m-%dT%H:%M:%S > .compose-check   # to be looked at before the first start
 
 # ---------- .env ----------
 value() { [ ! -f .env ] || sed -n "s/^$1=//p" .env | tail -n 1; }
@@ -158,13 +159,14 @@ else
       fi
     } > .env )
 fi
-if [ -f .compose-check ] && [ "$START" = 1 ] && [ -z "$STRANGE" ]; then   # replaced in an earlier run: started by hand since?
+if [ -f .compose-check ] && [ -z "$STRANGE" ]; then   # replaced in an earlier run: started by hand since?
   CREATED="$(docker inspect -f '{{.Created}}' "$(docker compose ps -a -q laadplanner 2>/dev/null)" 2>/dev/null || true)"
   if [[ "$CREATED" > "$(cat .compose-check)" ]]; then rm -f .compose-check
   else STRANGE=1; OLD="$(ls -t docker-compose.yml.*.bak 2>/dev/null | head -n 1 || true)"; OLD="${OLD:-your old file}"; fi
 fi
 if [ -n "$STRANGE" ]; then   # its folders and ports may be needed: starting now could begin with an empty database
-  say "Not started yet. Put your own folders and ports from $OLD back in $(pwd)/docker-compose.yml, then: docker compose up -d"
+  say "Not started yet. Put your own folders and ports from $OLD back in $(pwd)/docker-compose.yml, then:
+  docker compose pull && docker compose up -d --force-recreate"   # without force Docker may keep the old container
   exit 0
 fi
 [ "$START" = 1 ] || { say "Files are ready in $(pwd). Start with: docker compose up -d"; exit 0; }

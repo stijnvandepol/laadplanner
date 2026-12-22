@@ -27,6 +27,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   on the same phase could together go past the main fuse. They now share it; with the phase filled in each uses its own.
   A battery that stops delivering, or goes over to charging, counts the demand it was hiding, also for the others. **Homey users: copy the script
   again from the tab Start.** With two batteries and no phase filled in, charging can be slower than before.
+- A planner setting you change while the weekly review runs is kept; the review used to put the old value back.
 - A main fuse smaller than 25 A now counts in the Homey script and the bridge too, not only in the plan.
 - The generated Homey script now carries the power limit of the profile (`maxW`), so a battery on a normal socket stays
   at 800 W when it follows the house too.
