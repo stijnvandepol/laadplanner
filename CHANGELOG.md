@@ -13,6 +13,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   what it runs on (measured), rolling out to several sites.
 - The bridge is a Compose profile: `COMPOSE_PROFILES=bridge` in `.env` starts it. `BRIDGE_NETWORK`, `LAADPLANNER_PORT` and
   `LAADPLANNER_VERSION` in `.env`; `BRIDGE_TOKEN` falls back to `DASHBOARD_TOKEN`.
+- **Choose what the AI gets**: per item on the Week tab, with a view of exactly what is sent. What is not shared is not
+  adjusted by Claude either. Everything stays shared until you change it. `GET`/`POST /api/ai`, `GET /api/ai/voorbeeld`.
 - Phase per battery (optional, 1 to 3), for the fuse check.
 - Issue templates for a new device and for a test report; `tests/tools/fake_home.py` imitates two Marsteks and a P1 meter.
 

@@ -32,7 +32,7 @@ jobs:
           node tests/homey/run_cases.js
 
       - name: Syntaxcontrole dashboard
-        run: node -e "for (const f of ['app/static/app.js','app/static/grafiek.js','app/static/bridge-tools.js','app/static/start.js','app/static/wizard.js','app/static/overzicht.js','app/static/i18n.js','app/static/sw.js']) new Function(require('fs').readFileSync(f,'utf8'))"
+        run: node -e "for (const f of ['app/static/app.js','app/static/grafiek.js','app/static/bridge-tools.js','app/static/start.js','app/static/wizard.js','app/static/ai.js','app/static/overzicht.js','app/static/i18n.js','app/static/sw.js']) new Function(require('fs').readFileSync(f,'utf8'))"
 
   image:
     needs: checks

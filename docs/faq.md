@@ -40,7 +40,8 @@ see in an issue. Another device? Write a driver: [`docs/drivers.md`](drivers.md)
 
 **Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
 network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
-Claude sends consumption and settings to Anthropic, and only if you set `CLAUDE_API_KEY`.
+Claude sends figures to Anthropic, only if you set `CLAUDE_API_KEY`, and only the items you leave ticked under *Wat
+deel je met de AI?* on the Week tab. You can read there exactly what is sent.
 
 **Which contracts work?** Frank Energie, any dynamic contract through day-ahead prices with your own markup and
 tax, and a fixed tariff, optionally with a night price. For several suppliers the fee is filled in when you choose them; check it against your contract.

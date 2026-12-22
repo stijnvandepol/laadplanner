@@ -295,3 +295,9 @@ fieldset.keuzes label { display: flex; gap: 8px; align-items: center; min-height
 .status-uitleg summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
 .status-uitleg dt { font-weight: 600; margin-top: 8px; }
 .status-uitleg dd { margin: 2px 0 0; color: var(--inkt-2); max-width: 60ch; }
+/* what is shared with the AI */
+.ai-delen label.vinkje { align-items: flex-start; }
+.ai-delen label.vinkje > span { display: flex; flex-direction: column; min-width: 0; }
+.ai-delen strong { color: var(--inkt); font-weight: 600; }
+.ai-niet-mee { color: var(--inkt); }
+.ai-voorbeeld { max-height: 420px; overflow: auto; margin: 0; padding: 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--rand); border-radius: 8px; }

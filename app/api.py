@@ -14,8 +14,9 @@ import conf
 import discovery
 import overview
 import stats
-from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
-from planner import __version__, control, settings, shadow, sources
+from ingest import capaciteit, eigen_accus, sturing_staat, week_invoer, weekcontrole
+from planner import __version__, control, settings, shadow, sharing, sources
+from planner import week as weekplan
 from storage import BATTERY_VELDEN, _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
 
 log = logging.getLogger('laadplanner')
@@ -272,6 +273,35 @@ def api_instellingen_zet(p):
 def api_weekcontrole(_p):
     """De weekcontrole nu draaien, vanuit het dashboard."""
     return {'week': weekcontrole(handmatig=True)}
+
+def api_ai():
+    """Wat de weekcontrole met Claude deelt: de keuze van de gebruiker en wat er daardoor echt meegaat."""
+    with db() as con:
+        delen = kv_lees(con, sharing.KEY)[0]
+    mee = sharing.shared(delen)
+    return {'claude': bool(conf.CLAUDE_API_KEY), 'model': conf.CLAUDE_MODEL, 'kan_wijzigen': bool(conf.WACHTWOORD),
+            'delen': [{'id': i, 'aan': aan, 'mee': i in mee, 'nodig': list(sharing.NEEDS.get(i, ()))}
+                      for i, aan in sharing.choice(delen).items()]}
+
+def api_ai_zet(p):
+    """Vanuit het dashboard: {'delen': {onderdeel: true/false}}; wat er niet in staat blijft zoals het was."""
+    nieuw = p.get('delen')
+    if not isinstance(nieuw, dict) or not nieuw:
+        raise control.BadRequest('geef delen')
+    if any(k not in sharing.ITEMS or not isinstance(v, bool) for k, v in nieuw.items()):
+        raise control.BadRequest('onbekend onderdeel, of geen ja of nee')
+    with _lock, db() as con:
+        kv_zet(con, sharing.KEY, {**sharing.choice(kv_lees(con, sharing.KEY)[0]), **nieuw})
+    log.info('delen met Claude gewijzigd vanuit het dashboard: %s', nieuw)
+    return api_ai()
+
+def api_ai_voorbeeld():
+    """Precies wat er nu naar Claude zou gaan. Er wordt niets verstuurd."""
+    nu_ms = int(time.time() * 1000)
+    cfg, cijfers, delen = week_invoer(nu_ms)
+    if not sharing.shared(delen):
+        return {'voorbeeld': None}
+    return {'voorbeeld': weekplan.preview(delen, nu_ms, cfg, weather=sources.daily_weather(cfg), **cijfers)}
 
 def api_schaduw():
     with db() as con:

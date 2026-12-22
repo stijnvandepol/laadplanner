@@ -1,6 +1,7 @@
 """Score log and weekly review. The reference is the JavaScript that runs in Homey: the score log must match
 what Laadplanner.js stored, and the review must match Laadplanner-Week.js on the same input."""
 
+import itertools
 import json
 import math
 import os
@@ -22,7 +23,7 @@ import conf  # noqa: E402
 import ingest  # noqa: E402
 import server  # noqa: E402
 import storage  # noqa: E402
-from planner import control, settings, sources, week  # noqa: E402
+from planner import control, settings, sharing, sources, week  # noqa: E402
 from planner.config import reference_household  # noqa: E402
 from planner.core import make_plan  # noqa: E402
 from planner.timeutil import QUARTER_MS, format_minute, get_tz, parse_iso  # noqa: E402
@@ -409,6 +410,146 @@ class ScoreLog(ServerCase):
         self.assertEqual(
             set(self.stored()), {'2026-12-01', *json.loads((INGEST / 'nacht_goedkoop_laden.json').read_text())['score']}
         )
+
+
+class Sharing(unittest.TestCase):
+    """What leaves the container is what the user ticked, and nothing else."""
+
+    ANSWER = {
+        'terugblik': 'x',
+        'dagen': [{'dag': day(0), 'verbruik': 33.3, 'opwek': 4.4, 'kosten': 6.6}],
+        'config': {'VERBRUIK_FACTOR': 1.1, 'PV_SCHAAL': 0.9, 'SLIJTAGE': 0.03, 'LAAG_W': 300},
+    }
+
+    def run_shared(self, share, the_score=None):
+        """(what was sent or None, the week record, the new settings)"""
+        figures = {
+            'score': the_score or score_log(),
+            'weather': {day(i): {'temp': 5.0, 'straling': 4.0} for i in range(-12, 8)},
+            'profile': PROFILE,
+            'model_info': MODEL,
+            'known_prices': KNOWN_PRICES,
+            'price_forecast': PRICE_FORECAST,
+            'previous_week': PREVIOUS_WEEK,
+        }
+        args = (parse_iso(NOW), reference_household())
+        with mock.patch.object(week, 'ask_claude', return_value=json.loads(json.dumps(self.ANSWER))) as ask:
+            record, new = week.review(*args, **figures, api_key='k', share=share)
+        sent = ask.call_args.args[2:] if ask.called else None
+        shown = week.preview(share, *args, **figures)
+        self.assertEqual(sent, shown and (shown['opdracht'], shown['gegevens']))  # the view never differs
+        return sent, record, new
+
+    @staticmethod
+    def keys(data) -> set[str]:
+        if isinstance(data, dict):
+            return set(data) | {k for v in data.values() for k in Sharing.keys(v)}
+        return {k for v in data for k in Sharing.keys(v)} if isinstance(data, list) else set()
+
+    def test_every_figure_of_the_review_has_a_place(self):
+        """With everything shared nothing gets lost: a new field must be added to sharing.py on purpose."""
+        a = week._analyse(
+            parse_iso(NOW), reference_household(), score_log(), {}, PROFILE, MODEL, {}, None, PREVIOUS_WEEK
+        )
+        (_, data), _, _ = self.run_shared(None)
+        self.assertEqual(set(data['historie'][0]), set(a.history[0]))
+        self.assertEqual(set(data['eigenVoorspelling'][0]), set(a.own[0]))
+        self.assertEqual(set(data['terugblik']), set(a.look_back))
+        self.assertTrue(a.look_back['vorigeWeekvoorspelling'])
+        self.assertEqual(data['terugblik']['vorigeWeekvoorspelling'], a.look_back['vorigeWeekvoorspelling'])
+        self.assertEqual(set(data['grenzen']), set(week.ADJUSTABLE))
+
+    def test_a_field_nobody_listed_stays_inside(self):
+        row = {'dag': day(0), 'adres': 'Dorpsstraat 1'}
+        self.assertEqual(sharing._pick(row, sharing.DAY_FIELDS, frozenset(sharing.ITEMS)), {'dag': day(0)})
+
+    def test_every_combination_sends_only_what_is_ticked(self):
+        fields = {**sharing.DAY_FIELDS, **sharing.LOOK_BACK_FIELDS, **sharing.SETTING_ITEMS}
+        fields |= {'verbruikModel': 'verbruik', 'rendementPerRichting': 'installatie', 'grenzen': 'instellingen'}
+        for bits in itertools.product((True, False), repeat=len(sharing.ITEMS)):
+            share = dict(zip(sharing.ITEMS, bits, strict=True))
+            sent, record, new = self.run_shared(share)
+            if not (share['verbruik'] or share['opwek']):
+                self.assertIsNone(sent)
+                self.assertEqual((record['bron'], record['gedeeld']), ('eigen berekening', []))
+                continue
+            system, data = sent
+            present = self.keys(data)
+            for field, item in fields.items():
+                if item and not share[item]:
+                    self.assertNotIn(field, present, share)
+            if not (share['verbruik'] and share['opwek'] and share['kosten']):
+                self.assertFalse(present & {'kosten', 'kostenVoorspeld', 'kostenZonderAccu', 'SLIJTAGE'}, share)
+                self.assertFalse('besparing' in present, share)
+                self.assertEqual(new['SLIJTAGE'], 0.02, share)
+            self.assertEqual('10.2 kWh' in system, share['installatie'])
+            self.assertEqual('deelt niet' in system, not all(bits))
+            # and Claude decides nothing about what it could not see
+            self.assertEqual(record['dagen'][0]['verbruik'] == 33.3, share['verbruik'])
+            self.assertEqual(record['dagen'][0]['opwek'] == 4.4, share['opwek'])
+            if not (share['verbruik'] and share['instellingen']):
+                self.assertEqual(new['VERBRUIK_FACTOR'], 1)
+
+    def test_own_solar_scale_still_works_when_solar_is_not_shared(self):
+        log = score_log()
+        for d in log:
+            log[d] |= {'pv': 10.0, 'vPv': 5.0, 'n': 96}
+        _, _, new = self.run_shared({'opwek': False}, log)
+        self.assertGreater(new['PV_SCHAAL'], 1)  # not Claude's 0.9
+
+
+class SharingChoice(ServerCase):
+    """The choice in the dashboard: stored per item, and followed by the review."""
+
+    def forget(self):
+        with storage.db() as con:
+            con.execute("DELETE FROM kv WHERE k = 'ai_delen'")
+
+    def setUp(self):
+        self.forget()
+        self.addCleanup(self.forget)
+        with storage.db() as con:
+            storage.kv_zet(con, 'score', score_log())
+            storage.kv_zet(con, 'profiel', PROFILE)
+
+    def test_everything_until_changed_and_one_item_at_a_time(self):
+        self.assertTrue(all(x['aan'] and x['mee'] for x in api.api_ai()['delen']))
+        api.api_ai_zet({'delen': {'opwek': False}})
+        view = {x['id']: x for x in api.api_ai_zet({'delen': {'weer': False}})['delen']}
+        self.assertEqual({k for k, x in view.items() if not x['aan']}, {'opwek', 'weer'})
+        self.assertEqual((view['kosten']['aan'], view['kosten']['mee']), (True, False))  # would give solar away
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to run the dashboard script')
+    def test_the_card_in_a_fake_browser(self):
+        script = str(ROOT / 'tests' / 'static' / 'test_ai.js')
+        done = subprocess.run(['node', script], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_nonsense_is_refused_and_changes_nothing(self):
+        for body in ({}, {'delen': {}}, {'delen': []}, {'delen': {'adres': True}}, {'delen': {'weer': 'nee'}}):
+            with self.assertRaises(control.BadRequest):
+                api.api_ai_zet(body)
+        self.assertTrue(all(x['aan'] for x in api.api_ai()['delen']))
+
+    def test_the_view_and_the_review_follow_the_choice(self):
+        api.api_ai_zet({'delen': {'verbruik': False}})
+        with (
+            mock.patch.object(sources, 'daily_weather', return_value={}),
+            mock.patch.object(conf, 'CLAUDE_API_KEY', 'geheim'),
+            mock.patch.object(week, 'ask_claude', return_value={}) as ask,
+            mock.patch.object(server.log, 'info'),
+        ):
+            shown = api.api_ai_voorbeeld()['voorbeeld']
+            ask.assert_not_called()  # looking sends nothing
+            ingest.weekcontrole(handmatig=True)
+            self.assertNotIn('verbruik', Sharing.keys(ask.call_args.args[3]))
+            self.assertNotIn('verbruik', Sharing.keys(shown['gegevens']))
+            self.assertNotIn('geheim', json.dumps(shown))
+            api.api_ai_zet({'delen': {'opwek': False}})
+            self.assertIsNone(api.api_ai_voorbeeld()['voorbeeld'])
+            ask.reset_mock()
+            ingest.weekcontrole(handmatig=True)
+            ask.assert_not_called()
 
 
 class WeeklyRun(ServerCase):

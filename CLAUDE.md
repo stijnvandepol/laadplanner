@@ -66,7 +66,7 @@ improve on it; `tests/test_planner_js.py` enforces this against `tests/fixtures/
 of the JavaScript planner). The surrounding modules: `sources.py` (prices, price forecast, weather, cached with back-off),
 `config.py` / `settings.py` (household profile and planner settings in the database, validated, with a change log and
 JSON export/import; example profiles in `app/profiles/`), `score.py` (daily score log), `week.py` (Monday review, own
-calculation or Claude via `CLAUDE_API_KEY`), `advice.py` (preheating advice in `adviezen`).
+calculation or Claude via `CLAUDE_API_KEY`; `sharing.py` filters what Claude gets, per item the user ticks), `advice.py` (preheating advice in `adviezen`).
 
 **Setup**: `app/static/wizard.js` (installation wizard, state in kv `wizard`, borrows cards from `start.js`), battery presets
 in `app/presets/accus.json`, `install.sh` for one-command installs and roll-outs. `tests/tools/fake_home.py` imitates two

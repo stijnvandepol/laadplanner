@@ -6,7 +6,8 @@
   4. Report    : stored as 'week' and 'week_log' for the dashboard.
 
 With CLAUDE_API_KEY set, Claude judges the figures and proposes the forecast and the settings; every value
-is checked before it is used. Without a key, or when Claude cannot be reached, the own calculation is used.
+is checked before it is used, and the user chooses what is sent (sharing.py). Without a key, or when Claude
+cannot be reached, the own calculation is used.
 The planner always keeps working; the review can only steer it within the limits.
 """
 
@@ -17,9 +18,11 @@ import logging
 import math
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime, tzinfo
-from typing import Any
+from typing import Any, NamedTuple
 
+from . import sharing
 from .config import DAY_FACTOR_LIMITS, TUNABLES, PlannerConfig
 from .timeutil import get_tz, local_day, round_to, to_datetime
 
@@ -282,7 +285,9 @@ def _own_forecast(
 # ---------------------------------------------------------------------------
 # 3. Claude (optional)
 # ---------------------------------------------------------------------------
-def _installation(cfg: PlannerConfig) -> str:
+def _installation(cfg: PlannerConfig, items: frozenset[str]) -> str:
+    if 'installatie' not in items:
+        return "Installatie: thuisaccu's, zonnepanelen, dynamisch energiecontract met kwartierprijzen."
     batteries = [b for b in cfg.batteries if b.controlled]
     capacity = sum(b.capacity_kwh for b in batteries)
     return (
@@ -291,15 +296,16 @@ def _installation(cfg: PlannerConfig) -> str:
     )
 
 
-def _prompt(cfg: PlannerConfig) -> str:
+def _prompt(cfg: PlannerConfig, items: frozenset[str] = frozenset(sharing.ITEMS)) -> str:
     return '\n'.join(
         [
             'Je bent de wekelijkse controleur van een thuisbatterij-planner in een Nederlands huishouden.',
-            _installation(cfg),
+            _installation(cfg, items),
             'De planner optimaliseert elk kwartier zelf (dynamisch programmeren). Jij stuurt alleen bij via '
             'instellingen en een weekvoorspelling.',
             'Je krijgt JSON met: historie per dag (voorspeld en werkelijk), terugblik, de eigen weekvoorspelling '
             'van de planner, de huidige instellingen en hun grenzen.',
+            *sharing.note(items),
             'Doe het volgende:',
             '1. Beoordeel waar de voorspellingen structureel naast zaten en of de accu geld opleverde.',
             '2. Geef per dag voor de komende 7 dagen je verwachting. Wijk alleen van de eigen voorspelling af als '
@@ -420,7 +426,21 @@ def _plain(x: float) -> str:
     return str(int(x)) if float(x).is_integer() else str(x)
 
 
-def review(
+class Analysis(NamedTuple):
+    """The figures of the review before anybody judges them."""
+
+    today: str
+    history: list[dict[str, Any]]
+    full: list[dict[str, Any]]
+    look_back: dict[str, Any]
+    settings: dict[str, float]
+    consumption: dict[str, Any] | None
+    own: list[dict[str, Any]]
+    eta: Any
+    profile_kwh: Callable[[str], float | None]
+
+
+def _analyse(
     now_ms: int,
     cfg: PlannerConfig,
     score: dict[str, dict],
@@ -430,10 +450,7 @@ def review(
     known_prices: dict[str, list],
     price_forecast: Any,
     previous_week: Any,
-    api_key: str = '',
-    model: str = DEFAULT_MODEL,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Runs the review. Returns (week record, adjusted settings to store). `cfg` holds the settings in force."""
+) -> Analysis:
     tz = get_tz(cfg.timezone)
     today = local_day(now_ms, tz)
     days = [local_day(now_ms + i * DAY_MS, tz) for i in range(7)]
@@ -458,24 +475,61 @@ def review(
         _number(model_info.get('pvFactor')) or cfg.pv_factor_start,
         _price_per_day(known_prices, price_forecast, today, tz, cfg.vat),
     )
+    return Analysis(today, history, full, look_back, settings, consumption, own, model_info.get('eta'), profile_kwh)
+
+
+def _request(cfg: PlannerConfig, a: Analysis, items: frozenset[str]) -> tuple[str, dict[str, Any]]:
+    """What is sent to Claude: the instruction and the data, with only the shared items."""
+    data = {
+        'vandaag': a.today,
+        'historie': a.history,
+        'terugblik': a.look_back,
+        'eigenVoorspelling': a.own,
+        'verbruikModel': a.consumption,
+        'instellingen': a.settings,
+        'grenzen': {
+            name: {'min': limit.low, 'max': limit.high, 'standaard': limit.default, 'uitleg': ADJUSTABLE[name]}
+            for name, limit in LIMITS.items()
+        },
+        'rendementPerRichting': a.eta,
+    }
+    return _prompt(cfg, items), sharing.filtered(data, items)
+
+
+def preview(share: Any, now_ms: int, cfg: PlannerConfig, **figures: Any) -> dict[str, Any] | None:
+    """Exactly what the review would send now, for the user to read. None = nothing. Same arguments as `review`."""
+    items = sharing.shared(share)
+    if not items:
+        return None
+    system, data = _request(cfg, _analyse(now_ms, cfg, **figures), items)
+    return {'opdracht': system, 'gegevens': data}
+
+
+def review(
+    now_ms: int,
+    cfg: PlannerConfig,
+    score: dict[str, dict],
+    weather: dict[str, dict],
+    profile: dict[str, Any],
+    model_info: dict[str, Any],
+    known_prices: dict[str, list],
+    price_forecast: Any,
+    previous_week: Any,
+    api_key: str = '',
+    model: str = DEFAULT_MODEL,
+    share: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Runs the review. Returns (week record, adjusted settings to store). `cfg` holds the settings in force,
+    `share` what may be sent to Claude (see sharing.py; None = everything)."""
+    a = _analyse(now_ms, cfg, score, weather, profile, model_info, known_prices, price_forecast, previous_week)
+    look_back, full, settings, consumption, own = a.look_back, a.full, a.settings, a.consumption, a.own
+    profile_kwh = a.profile_kwh
 
     source, advice, error = 'eigen berekening', None, None
-    if api_key:
-        data = {
-            'vandaag': today,
-            'historie': history,
-            'terugblik': look_back,
-            'eigenVoorspelling': own,
-            'verbruikModel': consumption,
-            'instellingen': settings,
-            'grenzen': {
-                name: {'min': limit.low, 'max': limit.high, 'standaard': limit.default, 'uitleg': ADJUSTABLE[name]}
-                for name, limit in LIMITS.items()
-            },
-            'rendementPerRichting': model_info.get('eta'),
-        }
+    items = sharing.shared(share)
+    if api_key and items:
         try:
-            advice = ask_claude(api_key, model, _prompt(cfg), data)
+            advice = sharing.answered(ask_claude(api_key, model, *_request(cfg, a, items)), items)
             source = f'Claude ({model})'
         except Exception as e:  # noqa: BLE001  the own calculation always remains
             error = str(e)[:300]
@@ -515,6 +569,7 @@ def review(
         'gemaakt': to_datetime(now_ms).strftime('%Y-%m-%dT%H:%M:%S.') + f'{now_ms % 1000:03d}Z',
         'bron': source,
         'claudeFout': error,
+        'gedeeld': sorted(items) if api_key else [],  # also when the call failed: it may have been sent
         'terugblik': look_back,
         'terugblikTekst': text('terugblik', 800),
         'dagen': forecast,

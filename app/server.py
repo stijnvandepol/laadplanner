@@ -14,6 +14,9 @@ import bridgeconf
 import conf
 import discovery
 from api import (
+    api_ai,
+    api_ai_voorbeeld,
+    api_ai_zet,
     api_bridge,
     api_bridge_dashboard,
     api_bridge_drivers,
@@ -156,6 +159,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
                 return self.stuur(200, api_week())
+            if u.path == '/api/ai':
+                return self.stuur(200, api_ai())
+            if u.path == '/api/ai/voorbeeld':
+                return self.stuur(200, api_ai_voorbeeld())
             if u.path == '/api/status':
                 return self.stuur(200, api_status_lijst())
             if u.path == '/api/model':
@@ -280,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             log.exception('actie vanuit het dashboard mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
-DASHBOARD_ACTIES = {'/api/wizard': api_wizard_zet,
+DASHBOARD_ACTIES = {'/api/ai': api_ai_zet, '/api/wizard': api_wizard_zet,
                     '/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
                     '/api/v1/bridge': api_bridge_zet, '/api/bridge/job': api_bridge_job_zet,
                     '/api/weekcontrole': api_weekcontrole, '/api/instellingen': api_instellingen_zet}

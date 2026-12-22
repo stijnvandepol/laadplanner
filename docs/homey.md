@@ -67,6 +67,12 @@ week at most. The result is on the **Week** tab, with a log of every change and 
 - With a key, Claude judges the figures and proposes the forecast and the settings. Every value is checked against
   the same limits before it is used; if Claude cannot be reached, the own calculation is used. The key is read from
   the environment only and is never stored or shown. It is one call a week.
+- **You choose what Claude gets**, per item, under *Wat deel je met de AI?* on the Week tab: consumption, solar, costs,
+  prices, weather, what the batteries did, the installation and the planner settings. Everything is on until you change
+  it. *Bekijk wat er verstuurd wordt* shows the exact text. What you do not share Claude cannot adjust either; the own
+  calculation is used for it. Costs only go along with both consumption and solar, because they give those away. With
+  consumption and solar both off nothing is sent. The choice does not cover the old Homey script
+  `Laadplanner-Week.js`, which asks Claude from Homey itself.
 - It runs only while the container is in control. *Nu draaien* on the Week tab runs it by hand (needs the password).
 - The summary is shown in the dashboard; it is not posted on the Homey timeline, because the container never talks
   to Homey.

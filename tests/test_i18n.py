@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent.parent / 'app' / 'static'
-DYNAMIC_PREFIXES = ('actielabel.', 'actienaam.', 'bron.', 'opdracht.', 'uitleg.')
+DYNAMIC_PREFIXES = ('ai.deel.', 'ai.wat.', 'actielabel.', 'actienaam.', 'bron.', 'opdracht.', 'uitleg.')
 
 
 def catalogue(code: str) -> dict[str, str]:
@@ -32,6 +32,7 @@ class Catalogues(unittest.TestCase):
             + (STATIC / 'grafiek.js').read_text(encoding='utf-8')
             + (STATIC / 'start.js').read_text(encoding='utf-8')
             + (STATIC / 'wizard.js').read_text(encoding='utf-8')
+            + (STATIC / 'ai.js').read_text(encoding='utf-8')
             + (STATIC / 'bridge-tools.js').read_text(encoding='utf-8')
             + (STATIC / 'overzicht.js').read_text(encoding='utf-8')
         )

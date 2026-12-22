@@ -3,7 +3,7 @@
    deleted on activate. Static files go network-first: a new release always wins, the cache is only the fallback.
    Nothing under /api/ is ever cached or answered from the cache (plans and measurements must be live). */
 const CACHE = 'laadplanner-__VERSION__';
-const SHELL = ['/', '/index.html', '/style.css', '/i18n.js', '/grafiek.js', '/bridge-tools.js', '/start.js', '/wizard.js', '/overzicht.js', '/app.js',
+const SHELL = ['/', '/index.html', '/style.css', '/i18n.js', '/grafiek.js', '/bridge-tools.js', '/start.js', '/wizard.js', '/ai.js', '/overzicht.js', '/app.js',
   '/i18n/nl.json', '/i18n/en.json', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
   '/icons/apple-touch-icon.png'];
 
