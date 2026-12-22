@@ -435,8 +435,9 @@ def accu_presets():
 
 
 def _untouched(con):
-    """A fresh installation: no settings saved, no link seen, no devices chosen."""
-    return not any(kv_lees(con, k)[0] for k in ('setup_klaar', 'laatste_ontvangst', 'bridge_config', 'koppeling_keuze'))
+    """An installation that was never connected: no link seen, no devices chosen. A profile may be there already (a
+    prepared one, loaded by install.sh): the wizard then shows its values."""
+    return not any(kv_lees(con, k)[0] for k in ('laatste_ontvangst', 'bridge_config', 'koppeling_keuze'))
 
 
 def _wizard_view(con):

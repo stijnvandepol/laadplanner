@@ -239,6 +239,8 @@ class Bridge:
         self.drivers = self.make_drivers(self.state.config)
         self._built_for, self._built_config, self._built_reg = key, self.state.config, reg
         log.info('devices (re)built from the configuration')
+        if not _batteries(old_config) and _batteries(self.state.config):
+            self.last_step_quarter = None  # the first batteries: measure now, not only at the next quarter
         if old_drivers is None or not self.live:
             return
         # a battery that was commanded but is gone from the configuration (or now has other settings, or a driver

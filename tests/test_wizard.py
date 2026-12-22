@@ -52,7 +52,6 @@ class State(FreshDatabase):
         self.assertTrue(view['tonen'])
         self.assertEqual((view['stap'], view['route'], view['bevestigd']), ('welkom', None, False))
         for key, value in (
-            ('setup_klaar', True),
             ('laatste_ontvangst', '2026-12-01T10:00:00+00:00'),
             ('bridge_config', {'meter': None, 'zon': [], 'accus': []}),
             ('koppeling_keuze', {'meter': 'x'}),
@@ -61,7 +60,8 @@ class State(FreshDatabase):
                 self.put(key, value)
                 self.assertFalse(api.api_wizard()['tonen'])
                 self.put(key, None)
-        self.assertTrue(api.api_wizard()['tonen'])
+        self.put('setup_klaar', True)  # a prepared profile, not connected yet
+        self.assertEqual((api.api_wizard()['tonen'], api.api_wizard()['bevestigd']), (True, True))
 
     def test_remembers_and_stays_until_done(self):
         api.api_wizard_zet({'stap': 'koppeling'})
@@ -79,7 +79,7 @@ class State(FreshDatabase):
         self.assertIs(self.kv('steer'), False)
 
     def test_an_installation_that_controls_is_left_alone(self):
-        self.put('setup_klaar', True)
+        self.put('laatste_ontvangst', '2026-12-01T10:00:00+00:00')
         self.put('steer', True)
         api.api_wizard_zet({'klaar': False, 'stap': 'welkom'})
         self.assertIs(self.kv('steer'), True)

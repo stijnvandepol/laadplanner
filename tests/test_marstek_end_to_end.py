@@ -191,6 +191,11 @@ class TwoMarsteks(unittest.TestCase):
         self.tick(bridge)  # the bridge reports before anything is configured
         self.assertIsNotNone(self.call('/api/bridge')['bridge_gezien'])
         self.install()
+        # the first batteries: measured in the same quarter, so the wizard's last screen fills within a minute
+        quarter = bridge.last_step_quarter
+        self.assertIn('container', bridge.tick(datetime.now(UTC)))
+        self.assertIsNotNone(quarter)
+        self.assertEqual(self.checks()['accu:accu-1']['staat'], 'ok')
 
         # the test button reads the battery as this firmware answers
         settings = {'host': '127.0.0.1', 'port': self.b1.port}

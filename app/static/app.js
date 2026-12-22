@@ -565,6 +565,7 @@
   // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Overzicht
   async function eersteTab() {
     if (location.hash) return uitAdres();
+    try { if ((await haal('/api/wizard')).tonen) return 'start'; } catch (e) { /* not answered: decide as below */ }
     try {
       const lijst = (await haal('/api/status')).controles || [];
       const s = id => (lijst.find(c => c.id === id) || {}).staat;
