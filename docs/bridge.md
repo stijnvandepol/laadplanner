@@ -217,7 +217,8 @@ The bridge applies the same rules as the Homey script, and they always win over 
 
 - the main fuse per phase of the profile with a 10% margin, and never more than 25 A: charging is cut back to what is
   left. Batteries share the room on the busiest phase, also when one stops delivering while another charges. A battery whose
-  phase is filled in uses the room of its own phase, so only fill it in when you are sure;
+  phase is filled in uses the room of its own phase, so only fill it in when you are sure. This is looked at
+  every quarter: what you switch on in between is only seen at the next one. It limits charging, not delivering to the grid;
 - the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
   a battery can only lower it);
 - no charging from the grid when the battery is too cold (below 1 degree);

@@ -80,7 +80,9 @@ class InstallScript(unittest.TestCase):
         self.assertNotEqual(out.returncode, 0)
         self.assertIn('--replace-compose', out.stderr)
         self.assertEqual(compose.read_text(encoding='utf-8'), 'mine: 1\n')
-        self.assertEqual(self.run_it('--replace-compose').returncode, 0)
+        out = self.run_it('--replace-compose')
+        self.assertEqual(out.returncode, 0)
+        self.assertIn('Not started yet', out.stdout)
         self.assertEqual([p.read_text() for p in compose.parent.glob('*.bak')], ['mine: 1\n'])
         self.assertIn('services:', compose.read_text(encoding='utf-8'))
 
@@ -107,7 +109,9 @@ class InstallScript(unittest.TestCase):
         log = self.home / 'calls'
         docker = f'#!/bin/sh\necho "docker $*" >> {log}\ncase "$*" in *pull*) exit {0 if pull_works else 1};; esac\n'
         (folder / 'docker').write_text(docker)
-        (folder / 'curl').write_text(f'#!/bin/sh\necho "curl $*" >> {log}\n')
+        curl = f'#!/bin/sh\necho "curl $*" >> {log}\ncase "$*" in *@*) ;; */api/wizard) cat {self.home}/wizard;; esac\n'
+        (folder / 'curl').write_text(curl)
+        (self.home / 'wizard').write_text('{"bevestigd":false}')
         for name in ('docker', 'curl'):
             (folder / name).chmod(0o755)
         return log
@@ -133,6 +137,15 @@ class InstallScript(unittest.TestCase):
         self.assertIn('/api/instellingen', calls)
         self.assertNotIn(first['DASHBOARD_WACHTWOORD'], calls)  # not visible in the list of processes
         self.assertIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
+        self.assertFalse((self.home / 'site' / '.setup-pending').exists())
+        # started by hand and set up in the dashboard while the marker was still there: nothing is overwritten
+        log.unlink()
+        (self.home / 'site' / '.setup-pending').touch()
+        (self.home / 'wizard').write_text('{"tonen":false,"bevestigd":true}')
+        out = run()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn('/api/instellingen', log.read_text())
+        self.assertNotIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
         self.assertFalse((self.home / 'site' / '.setup-pending').exists())
         log.unlink()
         self.assertEqual(run().returncode, 0)  # a third run is an update: settings stay

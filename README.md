@@ -84,8 +84,9 @@ Homey script or bridge                               Container
 
 ## Good to know
 
-- **Fuse.** The links never charge past 90% of your main fuse per phase, and never past 90% of 25 A. Batteries share that
-  room, unless you fill in which phase each one is on.
+- **Fuse.** Every quarter the link looks how much room each phase has and charges no further than 90% of your main fuse, or
+  90% of 25 A with a bigger one. What you switch on in between it only sees at the next quarter. Batteries share the room,
+  unless you fill in which phase each one is on. The rule is for charging, not for delivering to the grid.
 - **A Marstek on a normal socket** may do 800 W; choose that in the wizard. 2500 W needs a circuit of its own.
 - **Your own risk.** This controls real batteries. There is no warranty, see the [licence](LICENSE).
 - **Security.** Always set a password, keep the port inside your network and use a VPN from outside:

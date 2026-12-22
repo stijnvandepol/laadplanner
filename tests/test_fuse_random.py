@@ -20,12 +20,13 @@ def home(rng: random.Random, max_batteries: int = 3):
     house = [rng.choice((0, rng.uniform(0, 1500), rng.uniform(0, 6000), -rng.uniform(0, 4000))) for _ in range(3)]
     batteries, real = [], []
     for n in range(rng.randint(1, max_batteries)):
-        phase, w = rng.randint(1, 3), rng.choice((0, rng.randint(-2500, 2500)))
+        phase, max_w = rng.randint(1, 3), rng.choice((800, 2500))
+        w = rng.choice((0, rng.randint(-max_w, max_w)))
         real.append(phase)
         house_with = {
             'name': f'accu-{n + 1}',
             'min_pct': rng.choice((12, 12, 30)),
-            'max_w': rng.choice((800, 2500)),
+            'max_w': max_w,
             'method': 'follow',
             'phase': rng.choice((0, phase)),
             'soc': rng.choice((12, 29, 50, 80, 100)),
@@ -39,6 +40,12 @@ def home(rng: random.Random, max_batteries: int = 3):
     orders = [
         {'naam': b['name'], 'actie': rng.choice(ACTIONS), 'vermogen_w': rng.choice((0, 1000, 2500))} for b in batteries
     ]
+    for b in batteries:  # now and then a battery cannot be read, wholly or only its power
+        lost = rng.random()
+        if lost < 0.2:
+            b['w'] = None
+        if lost < 0.1:
+            b['soc'] = b['temp'] = None
     return (
         house,
         real,

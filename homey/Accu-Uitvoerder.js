@@ -299,7 +299,8 @@ const delivers = b => {
   if (action !== 'AUTO') return 0;
   return b.method === 'follow' ? Math.max(0, followW[b.name] || 0) : Math.max(0, -(b.now.w || 0));   // its own AUTO goes on
 };
-for (const b of BATTERIES) claimFuse(b, Math.min(0, b.now.w || 0), -delivers(b));
+// a power that could not be read: the battery may be delivering all it can
+for (const b of BATTERIES) claimFuse(b, b.now.w == null ? -b.api.maxW : Math.min(0, b.now.w), -delivers(b));
 for (const b of followers) {
   if (followW[b.name] >= 0) continue;   // store a surplus, as far as the fuse allows
   const w = Math.min(-followW[b.name], Math.max(0, fuseRoom(b, b.now.w || 0)));

@@ -597,7 +597,7 @@
   "wiz.vul_alles": "Fill in every field of {naam}.",
   "wiz.kop.huis": "Your home",
   "wiz.zekering": "Main fuse per phase",
-  "wiz.zekering_uitleg": "For 3x25 A choose 25 A. Charging stops before the fuse is full. With a bigger fuse too, charging never goes above 22.5 A per phase. If you do not know, look in the meter cupboard.",
+  "wiz.zekering_uitleg": "For 3x25 A choose 25 A. Every quarter Laadplanner looks how much room each phase has; with a bigger fuse too, charging does not go above 22.5 A. If you do not know, look in the meter cupboard.",
   "wiz.zon_vraag": "Do you have solar panels?",
   "wiz.zon_ja": "Yes",
   "wiz.zon_ja_uitleg": "The planner keeps room for solar power",
@@ -676,5 +676,5 @@
   "wiz.fase_onbekend": "I do not know, or I have one phase only",
   "wiz.fase_uitleg": "Only fill in the phase if you are sure. Batteries on different phases can then charge at full power at once. Without a choice they safely share the room on the busiest phase.",
   "wiz.echt": "Mind: this installation may really control right now. What you save in the wizard counts for your batteries at once.",
-  "wiz.nu_proef": "On trial: nothing is commanded any more."
+  "wiz.nu_proef": "On trial: the link stops commanding at its next message, at the next quarter at the latest. An old Laadplanner script in Homey does not listen to this; switch that off in Homey itself."
 }

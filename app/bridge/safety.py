@@ -184,8 +184,8 @@ def decide(
         # the battery's own AUTO: it goes on with what it does
         return max(0, follow_w.get(cfg.name, 0)) if cfg.method == 'follow' else max(0, -(now.w or 0))
 
-    for cfg, now, _ in batteries:
-        claim(cfg, min(0, now.w or 0), -delivers(cfg, now))
+    for cfg, now, _ in batteries:  # a power that could not be read: it may be delivering all it can
+        claim(cfg, -cfg.max_w if now.w is None else min(0, now.w), -delivers(cfg, now))
     for cfg, now in followers:
         if follow_w[cfg.name] < 0 and cfg.name not in hold:  # store a surplus, as far as the fuse allows
             w = min(-follow_w[cfg.name], max(0, fuse_room(cfg, now.w or 0)))

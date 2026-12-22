@@ -81,7 +81,7 @@ NEW=0
 if [ -f "$DIR/.setup-pending" ]; then NEW=1
 elif [ ! -e "$DIR/.env" ] && [ ! -e "$DIR/docker-compose.yml" ] && [ ! -e "$DIR/data" ]; then NEW=1; fi
 if [ "$NEW" = 1 ] && [ ! -f "$DIR/.env" ]; then
-  [ -n "$LINK" ] || ask LINK "Do you use Homey, or the bridge without Homey? (homey/bridge)" homey
+  [ -n "$LINK" ] || { ask LINK "Do you use Homey, or the bridge without Homey? (homey/bridge)" homey; say "Link: $LINK (another one: --link)"; }
   [ "$LINK" = homey ] || [ "$LINK" = bridge ] || die "answer homey or bridge"
 fi
 
@@ -93,16 +93,19 @@ REF=main; [ -z "$VERSION" ] || REF="v$VERSION"
 if [ -n "${LAADPLANNER_COMPOSE:-}" ]; then cp "$LAADPLANNER_COMPOSE" docker-compose.yml.new   # from a checkout
 else curl -fsSL "$REPO/$REF/docker-compose.yml" -o docker-compose.yml.new || die "cannot fetch docker-compose.yml"; fi
 sum() { cksum < "$1"; }
+STRANGE=""
 if [ -f docker-compose.yml ] && ! cmp -s docker-compose.yml docker-compose.yml.new; then
   # only a file this script wrote itself is renewed without asking: another one may hold your own folders and ports
-  if [ "$REPLACE" = 0 ] && [ "$(sum docker-compose.yml)" != "$(cat .compose-sum 2>/dev/null)" ]; then
+  [ "$(sum docker-compose.yml)" = "$(cat .compose-sum 2>/dev/null)" ] || STRANGE=1
+  if [ "$REPLACE" = 0 ] && [ -n "$STRANGE" ]; then
     rm -f docker-compose.yml.new
     die "docker-compose.yml was changed by hand or is from before 1.4.0. Nothing is changed. Look at the differences with
 $REPO/$REF/docker-compose.yml
-and run this again with --replace-compose (yours is kept as .bak; put your own folders and ports back in it)"
+and run this again with --replace-compose: it puts the new file there, keeps yours as .bak and starts nothing yet"
   fi
-  cp docker-compose.yml "docker-compose.yml.$(date +%Y%m%d-%H%M%S).bak"
-  say "docker-compose.yml is renewed; the old one is kept as .bak"
+  OLD="docker-compose.yml.$(date +%Y%m%d-%H%M%S).bak"
+  cp docker-compose.yml "$OLD"
+  say "docker-compose.yml is renewed; the old one is $OLD"
 fi
 mv docker-compose.yml.new docker-compose.yml
 sum docker-compose.yml > .compose-sum
@@ -154,6 +157,10 @@ else
       fi
     } > .env )
 fi
+if [ -n "$STRANGE" ]; then   # its folders and ports may be needed: starting now could begin with an empty database
+  say "Not started yet. Put your own folders and ports from $OLD back in $(pwd)/docker-compose.yml, then: docker compose up -d"
+  exit 0
+fi
 [ "$START" = 1 ] || { say "Files are ready in $(pwd). Start with: docker compose up -d"; exit 0; }
 
 # ---------- start ----------
@@ -170,6 +177,11 @@ post() {
   printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - -H 'Content-Type: application/json' -H 'X-Laadplanner: 1' \
     --data-binary "@$2" "$URL$1" >/dev/null
 }
+# set up in the dashboard already (after --no-start, say)? Then it is an existing installation.
+if [ "$NEW" = 1 ] && printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/wizard" 2>/dev/null | grep -q '"bevestigd":true'; then
+  NEW=0
+  say "This installation was set up already: its settings stay."
+fi
 if [ "$NEW" = 1 ]; then   # the wizard starts with the link that was chosen here
   printf '{"route":"%s"}' "$LINK" > .post.tmp
   post /api/wizard .post.tmp || true      # a version from before the wizard

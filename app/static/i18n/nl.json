@@ -597,7 +597,7 @@
   "wiz.vul_alles": "Vul alle velden van {naam} in.",
   "wiz.kop.huis": "Je huis",
   "wiz.zekering": "Hoofdzekering per fase",
-  "wiz.zekering_uitleg": "Bij 3x25 A kies je 25 A. Laden stopt voordat de zekering vol zit. Ook met een grotere zekering gaat laden nooit boven 22,5 A per fase. Weet je het niet, kijk dan in de meterkast.",
+  "wiz.zekering_uitleg": "Bij 3x25 A kies je 25 A. Elk kwartier kijkt Laadplanner hoeveel ruimte er per fase is; ook met een grotere zekering gaat laden niet boven 22,5 A. Weet je het niet, kijk dan in de meterkast.",
   "wiz.zon_vraag": "Heb je zonnepanelen?",
   "wiz.zon_ja": "Ja",
   "wiz.zon_ja_uitleg": "De planner houdt ruimte vrij voor zonnestroom",
@@ -676,5 +676,5 @@
   "wiz.fase_onbekend": "Weet ik niet, of ik heb maar één fase",
   "wiz.fase_uitleg": "Vul de fase alleen in als je die zeker weet. Accu's op verschillende fasen kunnen dan tegelijk op volle kracht laden. Zonder keuze delen ze veilig de ruimte op de drukste fase.",
   "wiz.echt": "Let op: deze installatie mag nu echt sturen. Wat je in de wizard opslaat, geldt meteen voor je accu's.",
-  "wiz.nu_proef": "Staat op proef: er wordt niets meer aangestuurd."
+  "wiz.nu_proef": "Staat op proef: de koppeling stopt met sturen bij haar volgende bericht, uiterlijk het volgende kwartier. Een oud Laadplanner-script in Homey luistert hier niet naar; zet dat in Homey zelf uit."
 }

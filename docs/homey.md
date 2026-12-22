@@ -48,7 +48,8 @@ goes back to watching.
 
 ## Two batteries on one fuse
 
-The script never charges past 90% of the main fuse per phase, and never past 90% of 25 A with a bigger one. Batteries share the room on the busiest phase, because they may both
+Every quarter the script looks how much room each phase has, and charges no further than 90% of the main fuse (90% of 25 A
+with a bigger one). What you switch on in between it only sees at the next quarter. Batteries share the room on the busiest phase, because they may both
 be on it. Are they on different phases, and are you sure? Fill in the phase per battery (wizard, or tab *Instellingen*)
 and paste the script again; each then uses the room of its own phase. A wrong phase takes the protection away. After a
 change of the main fuse, the power limit or a phase, copy the script again: it keeps its own values (`MAIN_FUSE_A`,
