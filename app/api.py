@@ -417,6 +417,75 @@ def api_model():
 
 
 # ---------------------------------------------------------------------
+# Setup wizard: where the user is, and the battery presets
+# ---------------------------------------------------------------------
+WIZARD_KEY = 'wizard'
+WIZARD_STEPS = ('welkom', 'koppeling', 'accus', 'huis', 'contract', 'verbinden', 'controle')
+WIZARD_LINKS = ('homey', 'bridge')
+
+
+def accu_presets():
+    """Batteries with known figures (app/presets/accus.json); the first one is preselected in the wizard."""
+    try:
+        with open(conf.ACCU_PRESETS, encoding='utf-8') as f:
+            return json.load(f)['accus']
+    except (OSError, ValueError, KeyError):
+        log.exception('accus.json niet gelezen')
+        return []
+
+
+def _untouched(con):
+    """A fresh installation: no settings saved, no link seen, no devices chosen."""
+    return not any(kv_lees(con, k)[0] for k in ('setup_klaar', 'laatste_ontvangst', 'bridge_config', 'koppeling_keuze'))
+
+
+def _wizard_view(con):
+    stored = kv_lees(con, WIZARD_KEY)[0]
+    state = stored if isinstance(stored, dict) else {}
+    return {'tonen': not state['klaar'] if state else _untouched(con), 'stap': state.get('stap') or WIZARD_STEPS[0],
+            'route': state.get('route'), 'accu': state.get('accu'), 'accus': accu_presets(),
+            'bevestigd': bool(kv_lees(con, 'setup_klaar')[0]), 'kan_wijzigen': bool(conf.WACHTWOORD)}
+
+
+def api_wizard():
+    with db() as con:
+        return _wizard_view(con)
+
+
+def api_wizard_zet(p):
+    """From the dashboard: remember the step, the link, the battery preset and whether the wizard is done. The first
+    call on a fresh installation puts steering on trial: a wizard never ends in a battery that is being controlled
+    without the user having chosen that."""
+    state = {}
+    if 'stap' in p:
+        if p['stap'] not in WIZARD_STEPS:
+            raise control.BadRequest('onbekende stap')
+        state['stap'] = p['stap']
+    if 'route' in p:
+        if p['route'] not in WIZARD_LINKS:
+            raise control.BadRequest('kies homey of bridge')
+        state['route'] = p['route']
+    if 'accu' in p:
+        if p['accu'] is not None and p['accu'] not in [a['id'] for a in accu_presets()]:
+            raise control.BadRequest('onbekende accu')
+        state['accu'] = p['accu']
+    if 'klaar' in p:
+        if not isinstance(p['klaar'], bool):
+            raise control.BadRequest('klaar moet true of false zijn')
+        state['klaar'] = p['klaar']
+    if not state:
+        raise control.BadRequest('geef stap, route, accu of klaar')
+    with _lock, db() as con:
+        stored = kv_lees(con, WIZARD_KEY)[0]
+        if not isinstance(stored, dict):
+            stored = {'klaar': False}
+            if _untouched(con):
+                control.set_state(con, kv_lees, kv_zet, {'sturen': False}, 'dashboard')
+        kv_zet(con, WIZARD_KEY, {**stored, **state})
+        return _wizard_view(con)
+
+
+# ---------------------------------------------------------------------
 # Homey link: address, token and the ready-made script
 # ---------------------------------------------------------------------
 _URL_OK = re.compile(r'^https?://[A-Za-z0-9._:\-\[\]]+(/[A-Za-z0-9._~/\-]*)?$')
@@ -438,9 +507,9 @@ def homey_script(host=None):
         tekst = f.read()
     with db() as con:
         keuze = kv_lees(con, 'koppeling_keuze')[0]
-        minimums = {b.name: b.min_pct for b in settings.read_profile(con, kv_lees).batteries}
+        batteries = {b.name: b for b in settings.read_profile(con, kv_lees).batteries}
     if keuze:
-        tekst = discovery.fill_script(tekst, keuze, minimums)
+        tekst = discovery.fill_script(tekst, keuze, batteries)
     url, token = container_url(host), conf.TOKEN
     tekst, n1 = re.subn(r"^const CONTAINER_URL = '[^']*';", lambda _m: f"const CONTAINER_URL = '{url}';",
                         tekst, count=1, flags=re.M)
@@ -489,7 +558,8 @@ def api_bridge(nu=None):
         _bridge_contact(con, nu)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-    return {'config': config, 'min': minimum, 'max_w': limit}
+        phase = {b.name: b.phase for b in settings.read_profile(con, kv_lees).batteries if b.controlled and b.phase}
+    return {'config': config, 'min': minimum, 'max_w': limit, 'fase': phase}
 
 
 def api_bridge_dashboard():

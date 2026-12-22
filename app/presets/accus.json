@@ -1,0 +1,16 @@
+{
+  "gecontroleerd": "2026-12-22",
+  "opmerking": "Gegevens van de fabrikant (marstek.eu): 5,12 kWh, 90% ontlaaddiepte, standaard 800 W aan het net en tot 2500 W zodra dat is toegestaan. De eerste accu is de voorkeuze in de wizard.",
+  "accus": [
+    {
+      "id": "marstek-venus-e",
+      "naam": "Marstek Venus E (2.0 of 3.0)",
+      "capacity_kwh": 5.12,
+      "min_pct": 12,
+      "hardware_min_pct": 12,
+      "vermogens": {"groep": 2500, "stopcontact": 800},
+      "bridge_driver": "marstek_udp",
+      "bron": "https://www.marstek.eu/marstek-venus-e-3-0"
+    }
+  ]
+}

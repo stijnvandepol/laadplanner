@@ -31,6 +31,7 @@ class Catalogues(unittest.TestCase):
             (STATIC / 'app.js').read_text(encoding='utf-8')
             + (STATIC / 'grafiek.js').read_text(encoding='utf-8')
             + (STATIC / 'start.js').read_text(encoding='utf-8')
+            + (STATIC / 'wizard.js').read_text(encoding='utf-8')
             + (STATIC / 'bridge-tools.js').read_text(encoding='utf-8')
             + (STATIC / 'overzicht.js').read_text(encoding='utf-8')
         )
@@ -51,7 +52,8 @@ class Catalogues(unittest.TestCase):
             self.assertIn('.env', text, code)
             self.assertNotIn('docker-compose.yml (', text, code)
         compose = (STATIC.parent.parent / 'docker-compose.yml').read_text(encoding='utf-8')
-        self.assertIn('BRIDGE_TOKEN: ${BRIDGE_TOKEN:-}', compose)
+        self.assertIn('BRIDGE_TOKEN: ${BRIDGE_TOKEN:-${DASHBOARD_TOKEN:-}}', compose)
+        self.assertIn('profiles: [bridge]', compose)
 
     def test_the_static_page_has_no_untranslated_text_left(self):
         html = (STATIC / 'index.html').read_text(encoding='utf-8')

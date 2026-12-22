@@ -895,7 +895,7 @@ class HoldsLastPower(Base):
     def test_compose_gives_the_holds_time_to_run(self):
         root = Path(__file__).resolve().parent.parent
         compose = (root / 'docker-compose.yml').read_text(encoding='utf-8')
-        bridge = compose[compose.index('# bridge:') :]
+        bridge = compose[compose.index('  bridge:') :]
         self.assertIn('stop_grace_period: 60s', bridge)
         self.assertIn('stop_grace_period', (root / 'docs' / 'bridge.md').read_text(encoding='utf-8'))
 

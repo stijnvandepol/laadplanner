@@ -111,14 +111,14 @@ function browser() {
     addEventListener(type, f) { (this.listeners[type] = this.listeners[type] || []).push(f); },
   };
   const DateFake = class extends Date { static now() { return now; } };
-  return { window, document: doc, fetch, routes, calls, setTimeout: setTimeout_, clearTimeout: clearTimeout_, Date: DateFake, advance, flush, El };
+  return { window, document: doc, fetch, routes, calls, setTimeout: setTimeout_, clearTimeout: clearTimeout_, Date: DateFake, DateNow: class { toISOString() { return new Date(now).toISOString(); } }, advance, flush, El };
 }
 
 // runs a dashboard script in the fake browser
-function load(b, file) {
+function load(b, file, { location } = {}) {
   const src = require('fs').readFileSync(file, 'utf8');
-  new Function('window', 'document', 'fetch', 'setTimeout', 'clearTimeout', 'Date', 'confirm', 'navigator', src)(
-    b.window, b.document, b.fetch, b.setTimeout, b.clearTimeout, b.Date, () => true, {});
+  new Function('window', 'document', 'fetch', 'setTimeout', 'clearTimeout', 'Date', 'confirm', 'navigator', 'location', src)(
+    b.window, b.document, b.fetch, b.setTimeout, b.clearTimeout, b.Date, () => true, {}, location);
 }
 
 module.exports = { browser, load };

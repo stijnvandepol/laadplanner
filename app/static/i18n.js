@@ -42,6 +42,7 @@
     await laad('grafiek.js');
     await laad('bridge-tools.js');
     await laad('start.js');
+    await laad('wizard.js');
     await laad('overzicht.js');
     await laad('app.js');
   })();

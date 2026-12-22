@@ -36,6 +36,8 @@ from api import (
     api_status_lijst,
     api_week,
     api_weekcontrole,
+    api_wizard,
+    api_wizard_zet,
     bridge_job_opruimen,
     homey_script,
 )
@@ -164,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_export())
             if u.path == '/api/sturing':
                 return self.stuur(200, api_sturing())
+            if u.path == '/api/wizard':
+                return self.stuur(200, api_wizard())
             if u.path == '/api/bridge':
                 return self.stuur(200, api_bridge_dashboard())
             if u.path == '/api/bridge/job':     # state and filtered result of a job; never its settings
@@ -276,7 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             log.exception('actie vanuit het dashboard mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
-DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
+DASHBOARD_ACTIES = {'/api/wizard': api_wizard_zet,
+                    '/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
                     '/api/v1/bridge': api_bridge_zet, '/api/bridge/job': api_bridge_job_zet,
                     '/api/weekcontrole': api_weekcontrole, '/api/instellingen': api_instellingen_zet}
 
