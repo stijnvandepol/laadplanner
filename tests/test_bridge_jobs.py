@@ -189,7 +189,8 @@ class TestJob(unittest.TestCase):
                 self.assertIsInstance(out['fout'], str)
 
     def test_builtin_time_limit_leaves_room_for_two_network_calls(self):
-        self.assertEqual(jobs.JOB_TIMEOUT_S, 2 * drivers.TIMEOUT_S + 2)
+        self.assertEqual(jobs.JOB_TIMEOUT_S, 2 * (drivers.TIMEOUT_S + marstek_udp.QUIET_S) + 2)
+        self.assertGreater(jobs.JOB_TIMEOUT_S, marstek_udp.DISCOVER_S)
 
     def test_a_hanging_builtin_read_is_bounded(self):
         with unittest.mock.patch.object(jobs, 'JOB_TIMEOUT_S', 0.05):
@@ -382,7 +383,7 @@ class Responder:
 class MarstekDiscover(unittest.TestCase):
     def setUp(self):
         # the search window is the work itself: wide enough that a busy machine still gets the replies in
-        for name, value in (('DISCOVER_S', 1.0), ('BROADCAST', '127.0.0.1')):
+        for name, value in (('DISCOVER_S', 1.0), ('BROADCAST', '127.0.0.1'), ('SOURCE_PORT', 0)):
             patch = unittest.mock.patch.object(marstek_udp, name, value)
             patch.start()
             self.addCleanup(patch.stop)

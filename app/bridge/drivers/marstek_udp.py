@@ -8,31 +8,33 @@ published in the ha_marstek repository). Used methods: ``ES.GetStatus``
 ``passive_cfg = {power, cd_time}`` (section 3.6.2: ``power`` in W, ``cd_time``
 countdown in s, after which the battery leaves passive mode by itself).
 
-SIGN CONVENTION - NOT VERIFIED ON HARDWARE (TESTED = False). The document
-does not state the direction of ``power`` or ``bat_power`` in words. Its
-GetStatus example (bat_power 729, ongrid_power -796, soc 9) reads as
-bat_power > 0 = charging, and the Homey Marstek driver in
-homey/Accu-Uitvoerder.js passes -w in passive mode (negative = charging,
-tested 8 Dec 2026). This driver therefore assumes:
+What the document does not say, taken from published field reports (looked up 22 Dec 2026, see
+docs/superpowers/specs/2026-12-22-setup-wizard-and-publish-design.md); none of it was run on hardware by this project,
+so TESTED stays False:
 
-* read():      w = bat_power              (+ = charging, as documented by example)
-* set_power(): passive_cfg.power = -w     (negative = charging, positive = discharging)
+* sign: passive ``power`` negative = charging, positive = discharging; ``bat_power`` + = charging; ``ongrid_power``
+  is the AC port, + = delivering. ``bat_power`` is absent on a Venus E 3.0 with firmware 148 (and on 154+): then
+  ``w = pv_power - ongrid_power``;
+* the request ``id`` is kept in 16 bits, and a Venus E 2.0 was seen answering with another id;
+* the device ignores requests for about 2 s after a reply, whoever asked, and loses some over Wi-Fi;
+* some firmware only answers to source port 30000;
+* energy counters can stay 0 and the temperature can come in tenths of a degree.
 
-Check both with a small power on the real device before trusting them.
+Replies are accepted only from the configured host (and port), so two batteries on one LAN never swap data. The reply
+with the ``id`` of the request wins; one with another id is only used on a socket opened for this one request, after
+waiting OTHER_ID_S for the right one. On a fixed local port the ``id`` must always match.
 
-Replies are accepted only when ``id`` equals the request id and they come from
-the configured host (and port), so two batteries on one LAN never swap data.
-
-``discover()`` broadcasts ``Marstek.GetDevice`` (section 2 of the document) and
-lists the batteries that answer within DISCOVER_S seconds. Also NOT VERIFIED ON
-HARDWARE.
+``discover()`` broadcasts ``Marstek.GetDevice`` (section 2 of the document), repeats it because broadcasts over Wi-Fi
+get lost, and lists the batteries that answer within DISCOVER_S seconds.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import random
+import select
 import socket
 import time
 
@@ -41,7 +43,16 @@ from . import MAX_FOUND, TIMEOUT_S, Driver, DriverError, clean_found, field, num
 COMMAND_SECONDS = 960  # passive command lifetime; same as the Homey script
 BROADCAST = '255.255.255.255'  # where discover() asks (module constants so a test can point them at 127.0.0.1)
 DISCOVER_PORT = 30000
-DISCOVER_S = 3.0
+DISCOVER_S = 7.0
+MAX_ID = 65535  # the device keeps 16 bits of a request id
+QUIET_S = 2.2  # after a reply the device ignores requests for about 2 s
+OTHER_ID_S = 0.5  # an answer with another id only counts when the right one did not follow within this time
+RESEND_S = 2.5  # one more try when there was no answer, and the pause between broadcasts
+SOURCE_PORT = 30000  # some firmware only answers to this source port; used for the second try when it is free
+NO_ANSWER = 'is the Local API on in the Marstek app, and is the address right?'
+
+# monotonic time of the last reply per (ip, port), shared by all driver instances (a test job builds its own)
+_last_reply: dict[tuple, float] = {}
 
 
 def _valid_host(host: str) -> bool:
@@ -75,87 +86,106 @@ class MarstekUdp(Driver):
 
     @classmethod
     def discover(cls) -> list[dict]:
-        """Marstek batteries on the local network: one UDP broadcast of ``Marstek.GetDevice`` to port 30000, replies
-        collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: the source address of the
-        datagram as host (a different ``result.ip`` is shown in info), ``device``, ``ver`` and ``wifi_name``. Not
-        verified on hardware (TESTED stays False). A socket, bind or send error gives an empty list; garbage, absurdly
-        nested JSON and replies for another id are ignored."""
-        request_id = random.randrange(1, 2**31)
+        """Marstek batteries on the local network: a UDP broadcast of ``Marstek.GetDevice`` to port 30000, repeated
+        every RESEND_S, replies collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: the source
+        address of the datagram as host (a different ``result.ip`` is shown in info), ``device``, ``ver`` and
+        ``wifi_name``. Not verified on hardware (TESTED stays False). A socket, bind or send error gives an empty
+        list; garbage, absurdly nested JSON and replies for another id are ignored."""
+        request_id = random.randint(1, MAX_ID)
         payload = json.dumps({'id': request_id, 'method': 'Marstek.GetDevice', 'params': {'ble_mac': '0'}}).encode()
         found: dict[tuple, dict] = {}
+        socks: list[socket.socket] = []
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            socks.append(_socket(0))
+            fixed = _source_socket()
+            if fixed is not None:
+                socks.append(fixed)
+            for sock in socks:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-                sock.bind(('', 0))
-                sock.sendto(payload, (BROADCAST, DISCOVER_PORT))
-                deadline = time.monotonic() + DISCOVER_S
-                while len(found) < MAX_FOUND:
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        break
-                    sock.settimeout(left)
-                    try:
-                        raw, addr = sock.recvfrom(65535)
-                    except TimeoutError:
-                        break
+            begin = time.monotonic()
+            sent = 0
+            while len(found) < MAX_FOUND:
+                now = time.monotonic()
+                if now >= begin + DISCOVER_S:
+                    break
+                if now >= begin + sent * RESEND_S:
+                    # by turns from a free port and from port 30000
+                    socks[sent % len(socks)].sendto(payload, (BROADCAST, DISCOVER_PORT))
+                    sent += 1
+                until = min(begin + DISCOVER_S, begin + sent * RESEND_S)
+                for sock in _readable(socks, until):
+                    raw, addr = sock.recvfrom(65535)
                     entry = _device(raw, addr, request_id)
                     if entry is not None:
+                        _last_reply[addr[:2]] = time.monotonic()
                         found.setdefault(entry.pop('key'), entry)
         except OSError:
-            pass  # no network, no broadcast allowed: nothing found
+            pass  # no network, no broadcast allowed: what was found so far
+        finally:
+            for sock in socks:
+                sock.close()
         return clean_found(list(found.values()))
 
     def _call(self, method: str, params: dict) -> dict:
-        """One request/response; replies with another id or source are ignored."""
+        """One request/response, sent a second time when no answer came (every request here may be repeated: reads,
+        and a passive command that only restarts its countdown). Replies from another source are ignored."""
         try:
             target = (socket.gethostbyname(self.host), self.port)
         except OSError as exc:
             raise DriverError(f'battery address not found: {exc}') from exc
-        request_id = random.randrange(1, 2**31)
+        quiet = _last_reply.get(target, -math.inf) + QUIET_S - time.monotonic()
+        if quiet > 0:
+            time.sleep(min(quiet, QUIET_S))
+        request_id = random.randint(1, MAX_ID)
         payload = json.dumps({'id': request_id, 'method': method, 'params': params}).encode()
-        deadline = time.monotonic() + TIMEOUT_S
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            try:
-                sock.bind(('', self.local_port))
-                sock.sendto(payload, target)
-            except OSError as exc:
-                raise DriverError(f'battery not reachable: {exc}') from exc
+        socks: list[socket.socket] = []
+        try:
+            socks.append(_socket(self.local_port))
+            socks[0].sendto(payload, target)
+            begin = time.monotonic()
+            again = False
+            other, other_until = None, math.inf  # an answer with another id, and how long to wait for the right one
             while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise DriverError(f'battery did not answer {method} in time')
-                sock.settimeout(left)
-                try:
+                now = time.monotonic()
+                if other is not None and now >= min(other_until, begin + TIMEOUT_S):
+                    return _result(other, method)
+                if now >= begin + TIMEOUT_S:
+                    raise DriverError(f'battery did not answer {method} in time ({NO_ANSWER})')
+                if not again and other is None and now >= begin + RESEND_S:
+                    again = True
+                    fixed = None if self.local_port else _source_socket()
+                    if fixed is not None:
+                        socks.append(fixed)
+                    socks[-1].sendto(payload, target)
+                until = begin + (TIMEOUT_S if again else min(RESEND_S, TIMEOUT_S))
+                for sock in _readable(socks, min(until, other_until)):
                     raw, addr = sock.recvfrom(65535)
-                except TimeoutError:
-                    continue
-                except OSError as exc:
-                    raise DriverError(f'battery not reachable: {exc}') from exc
-                if addr != target:
-                    continue
-                try:
-                    reply = json.loads(raw.decode('utf-8'))
-                except ValueError:
-                    continue
-                if not isinstance(reply, dict) or reply.get('id') != request_id:
-                    continue
-                if reply.get('error'):
-                    raise DriverError(f'battery refused {method}: {reply["error"]}')
-                result = reply.get('result')
-                if not isinstance(result, dict):
-                    raise DriverError(f'battery gave no result for {method}')
-                return result
+                    reply = _reply(raw) if addr == target else None
+                    if reply is None:
+                        continue
+                    _last_reply[target] = time.monotonic()
+                    if reply.get('id') == request_id:
+                        return _result(reply, method)
+                    if other is None and sock is socks[0] and not self.local_port:
+                        other, other_until = reply, time.monotonic() + OTHER_ID_S
+        except OSError as exc:
+            raise DriverError(f'battery not reachable: {exc}') from exc
+        finally:
+            for sock in socks:
+                sock.close()
 
     def read(self) -> dict:
         es = self._call('ES.GetStatus', {'id': 0})
         try:
-            temp = number(self._call('Bat.GetStatus', {'id': 0}).get('bat_temp'))
+            temp = _celsius(number(self._call('Bat.GetStatus', {'id': 0}).get('bat_temp')))
         except DriverError:
             temp = None  # temperature is optional; the status itself decides
-        grid_in, grid_out = number(es.get('total_grid_input_energy')), number(es.get('total_grid_output_energy'))
+        # some firmware leaves the counters at 0: that is unknown, not a reading
+        grid_in = number(es.get('total_grid_input_energy')) or None
+        grid_out = number(es.get('total_grid_output_energy')) or None
         return {
             'soc': number(es.get('bat_soc')),
-            'w': number(es.get('bat_power')),
+            'w': _battery_power(es),
             'temp': temp,
             'silent_s': None,
             'noodstroom_w': number(es.get('offgrid_power')),
@@ -168,6 +198,60 @@ class MarstekUdp(Driver):
         result = self._call('ES.SetMode', {'id': 0, 'config': cfg})
         if result.get('set_result') is not True:
             raise DriverError('battery did not accept the power command')
+
+
+def _socket(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(('', port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _source_socket() -> socket.socket | None:
+    """A socket on source port 30000, or None when another program has it."""
+    try:
+        return _socket(SOURCE_PORT)
+    except OSError:
+        return None
+
+
+def _readable(socks: list[socket.socket], until: float) -> list[socket.socket]:
+    return select.select(socks, [], [], max(0.0, until - time.monotonic()))[0]
+
+
+def _reply(raw: bytes) -> dict | None:
+    """A JSON-RPC answer (it has a result or an error), or None."""
+    try:
+        reply = json.loads(raw.decode('utf-8'))
+    except (ValueError, RecursionError):
+        return None
+    return reply if isinstance(reply, dict) and ('result' in reply or 'error' in reply) else None
+
+
+def _result(reply: dict, method: str) -> dict:
+    if reply.get('error'):
+        raise DriverError(f'battery refused {method}: {reply["error"]}')
+    result = reply.get('result')
+    if not isinstance(result, dict):
+        raise DriverError(f'battery gave no result for {method}')
+    return result
+
+
+def _battery_power(es: dict) -> float | None:
+    """W, + = charging: ``bat_power``, or from the AC port (+ = delivering) when the firmware leaves that out."""
+    power = number(es.get('bat_power'))
+    if power is not None:
+        return power
+    ongrid = number(es.get('ongrid_power'))
+    return None if ongrid is None else (number(es.get('pv_power')) or 0) - ongrid
+
+
+def _celsius(temp: float | None) -> float | None:
+    """The battery works up to 55 degrees, so more than 80 is a value in tenths."""
+    return temp / 10 if temp is not None and temp > 80 else temp
 
 
 def _device(raw: bytes, addr, request_id: int) -> dict | None:
