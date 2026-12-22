@@ -1,0 +1,39 @@
+name: I tested it on my device
+description: It works, or it does not. Both help to say honestly what is tested
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device and firmware
+      placeholder: "Example: Marstek Venus E 3.0, firmware 148, on Wi-Fi"
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: Link
+      options: [Homey, Bridge (without Homey)]
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver and version of Laadplanner
+      placeholder: "Example: marstek_udp, 1.4.0"
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What did you see work
+      options:
+        - label: Reading; level and power are the same as in the maker's app
+        - label: Searching found the device
+        - label: Charging on command, seen on the meter
+        - label: Delivering on command, seen on the meter
+        - label: It ran live for at least a day
+  - type: textarea
+    id: notes
+    attributes:
+      label: What went differently
+      description: For a wrong sign or a missing value, paste the result of "Test dit apparaat". Leave out addresses and tokens.

@@ -18,14 +18,17 @@ time, never both on the same batteries.
 
 ## Install in five steps
 
+The wizard on the tab **Start** takes you through these steps; choose *Rechtstreeks, zonder Homey*. By hand:
+
 1. **Set a dashboard password.** Put `DASHBOARD_WACHTWOORD` in your `.env`. The Start tab and the device settings are
    only available behind a password.
 2. **Configure the devices.** Open the dashboard, tab **Start**, step **Zonder Homey**. Choose a driver for the meter,
    the solar inverters and each battery (the batteries come from your household profile) and save. Use IP
    addresses or host names, not `localhost`. Use **Toon token** to show the lines for your `.env`.
-3. **Add the service.** In `docker-compose.yml`, remove the comment marks from the `bridge` service and put
-   `BRIDGE_TOKEN` (the same as the container's `DASHBOARD_TOKEN`) in `.env`. Pick the network:
-   - **Linux**: you can use `network_mode: host` for the bridge. Devices on your LAN are then reachable as from the
+3. **Switch the service on.** It is in `docker-compose.yml` as a profile: put `COMPOSE_PROFILES=bridge` in `.env`, and
+   `BRIDGE_TOKEN` (the same as the container's `DASHBOARD_TOKEN`; not needed when that one is in `.env` too). `install.sh
+   --link bridge` does this for you. Pick the network:
+   - **Linux**: put `BRIDGE_NETWORK=host` in `.env`. Devices on your LAN are then reachable as from the
      host itself. Then `BRIDGE_URL=http://127.0.0.1:8095` (the published port of the `laadplanner` service).
    - **Docker Desktop (macOS, Windows)**: leave the default network, `BRIDGE_URL=http://laadplanner:8080` (the service
      name), and type the IP addresses of your devices in step 2. Host networking does not reach your LAN from Docker
@@ -46,9 +49,9 @@ accept that for a short test.
 
 ## The first live run (Marstek)
 
-What is **not verified on hardware** for `marstek_udp`: the sign of `bat_power` (read) and of `passive_cfg.power`
-(command), the scale of `bat_temp` (degrees or tenths), the units of the energy counters (Wh assumed) and the UDP
-source port the battery answers from (the bridge only accepts replies from the configured address and port).
+**This project has not run `marstek_udp` on hardware.** What it does was checked against published reports of owners
+(looked up on 22 December 2026): the signs, the 16-bit request ids, the 2 seconds of silence after a reply, and the
+fields that firmware 148 leaves out. So the chance is good, but the checks below come first.
 
 1. Run in trial first and compare the readings in the log and on the dashboard with the Marstek app: state of charge,
    power and its sign (+ = charging), temperature.
@@ -135,7 +138,7 @@ says the device did not answer in time. The panel *Eigen drivers* (*Custom drive
   address. If a changed driver file no longer has the password field, the form asks again.
 - **Marstek search needs host networking on Linux.** The search sends a UDP broadcast to the local network. With the
   default Docker bridge network on Linux, and with Docker Desktop on macOS or Windows, the broadcast does not reach your
-  LAN. Use `network_mode: host` for the bridge on Linux (step 3), or type the address of the battery yourself. The
+  LAN. Use `BRIDGE_NETWORK=host` on Linux (step 3), or type the address of the battery yourself. The
   Marstek search is not verified on hardware either.
 
 ### Marstek (`marstek_udp`)
@@ -143,9 +146,15 @@ says the device did not answer in time. The panel *Eigen drivers* (*Custom drive
 - Enable the **local API (UDP)** in the Marstek app first. The default port is 30000.
 - The bridge only accepts replies that come from the configured address and answer its own request id, so several
   batteries on one network do not mix up. Give each battery its own address.
-- **The sign conventions are not verified on hardware.** The driver assumes that the battery's `bat_power` is positive
-  while charging and that the passive-mode `power` is negative to charge, as the Homey driver does. Test with a small
-  power on your own battery, in trial first, and report what you see.
+- **Signs**, as several owners measured them: passive power negative = charging, `bat_power` positive = charging. Firmware
+  148 of the Venus E 3.0 leaves `bat_power` out; the driver then uses the power on the grid side (`ongrid_power`).
+- **One program at a time.** The battery ignores every request for about 2 seconds after a reply, also when another
+  program asked. The driver waits that long itself, so reading one battery takes a few seconds. Switch off the Homey app
+  or Home Assistant for this battery. A lost request is sent once more, also from port 30000 for firmware that only
+  answers there.
+- **Counters at 0** on some firmware count as unknown; the efficiency is then not learned from them.
+- **Venus E 2.0:** owners report that it needs the passive command renewed every 20 to 30 seconds. The bridge renews it
+  every quarter, so on that model a command may stop early. Not supported until someone tests it.
 - AUTO is done by the bridge itself ("follow the house") in passive mode, as the Homey script does for a Marstek: the
   battery's own AUTO is not reliable on all firmware. A native AUTO is not available in the bridge.
 - A command is sent as a passive-mode power with a countdown of 960 s, after which the battery leaves passive mode
@@ -205,7 +214,8 @@ and reports, but not from the dashboard. Do not put a secret in a URL that you w
 
 The bridge applies the same rules as the Homey script, and they always win over what the container asks:
 
-- the main fuse per phase (3x25 A with a 10% margin): charging is cut back to what is left;
+- the main fuse per phase (25 A with a 10% margin, whatever the profile says): charging is cut back to what is left.
+  Batteries share the room on the busiest phase; a battery whose phase is filled in uses the room of its own phase;
 - the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
   a battery can only lower it);
 - no charging from the grid when the battery is too cold (below 1 degree);
@@ -281,4 +291,4 @@ thread cannot be killed and stays until it ends or the bridge restarts. Do not c
 with another request id, so a reading that never arrives shows as `battery did not answer ... in time`. Usual
 causes: the local API is off in the Marstek app, a different `port` than the one in the app, a firewall or VLAN
 between the bridge and the battery, or the networking of Docker Desktop (not tested here; if replies never arrive, try
-the bridge on a Linux host with `network_mode: host`). Two batteries need two different addresses.
+the bridge on a Linux host with `BRIDGE_NETWORK=host`). Two batteries need two different addresses.

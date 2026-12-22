@@ -5,7 +5,8 @@ safety, then on whether they save money, then on everything else.
 
 ## Ground rules
 
-- **The container never talks to batteries or to Homey itself.** Only the Homey link (`homey/`) controls devices.
+- **The container never talks to batteries or to Homey itself.** Only a link controls devices: the
+  Homey script (`homey/`) or the bridge (`app/bridge/`).
 - **Safety in Homey has the last word** (fuse per phase, battery reserve, cold, fresh data). The container applies the
   same rules so its plan is realistic.
 - **Standard library only** for the application. A dependency needs a strong reason and a pinned version.
@@ -24,6 +25,8 @@ node tests/homey/test_uitvoerder.js        # Homey link
 python tests/tools/compare_fixtures.py    # Python planner vs the JavaScript reference, per test case
 pip install ruff==0.15.7 && ruff check app tests && ruff format app/planner tests
 ```
+
+Try the wizard or the bridge without a battery: `python tests/tools/fake_home.py` imitates two Marsteks and a P1 meter.
 
 Run the dashboard locally:
 

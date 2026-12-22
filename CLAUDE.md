@@ -51,7 +51,7 @@ Two parts that only meet over HTTP, with two possible links to the devices:
   Homey link without Homey. It reads the meter, solar and batteries through drivers (`app/bridge/drivers/`), asks
   `/api/v1/stap` and `/api/v1/status`, checks the answer in `app/bridge/safety.py` and commands the batteries. It is
   trial unless `BRIDGE_LIVE=1`; its config comes from `GET /api/v1/bridge` (`app/bridgeconf.py`, set in the Start tab).
-  Guide: `docs/bridge.md`. The safety rules exist in JavaScript and Python and are pinned by `tests/cases/safety/`.
+  In the compose file it is a profile (`COMPOSE_PROFILES=bridge`). Guide: `docs/bridge.md`. The safety rules exist in JavaScript and Python and are pinned by `tests/cases/safety/`.
 
 **Two modes**, selected by which Homey script is in the flow, never both at once:
 - *Watching*: the old script `homey/referentie/Laadplanner.js` plans inside Homey and pushes to `/api/ingest`; the
@@ -67,6 +67,10 @@ of the JavaScript planner). The surrounding modules: `sources.py` (prices, price
 `config.py` / `settings.py` (household profile and planner settings in the database, validated, with a change log and
 JSON export/import; example profiles in `app/profiles/`), `score.py` (daily score log), `week.py` (Monday review, own
 calculation or Claude via `CLAUDE_API_KEY`), `advice.py` (preheating advice in `adviezen`).
+
+**Setup**: `app/static/wizard.js` (installation wizard, state in kv `wizard`, borrows cards from `start.js`), battery presets
+in `app/presets/accus.json`, `install.sh` for one-command installs and roll-outs. `tests/tools/fake_home.py` imitates two
+Marsteks (firmware 148) and a P1 meter for trying it out.
 
 **Extension points**
 - A device driver for the bridge: a class in `app/bridge/drivers/` registered in `REGISTRY`, with `describe()` for its

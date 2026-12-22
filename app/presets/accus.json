@@ -4,7 +4,7 @@
   "accus": [
     {
       "id": "marstek-venus-e",
-      "naam": "Marstek Venus E (2.0 of 3.0)",
+      "naam": "Marstek Venus E 3.0",
       "capacity_kwh": 5.12,
       "min_pct": 12,
       "hardware_min_pct": 12,

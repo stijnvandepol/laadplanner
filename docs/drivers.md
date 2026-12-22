@@ -215,7 +215,7 @@ so that the rules look at wrong numbers. Therefore:
 - The dashboard form comes from `describe()`; there are no field types other than text, number and password and no
   drop-down.
 - Custom drivers are untested by definition. The built-in drivers are not yet verified on hardware either, see the
-  driver table in the [README](../README.md#drivers).
+  driver table in the [README](bridge.md#drivers).
 - Discovery of built-in drivers (the Marstek one uses a UDP broadcast) needs host networking on Linux; see
   [`bridge.md`](bridge.md).
 
