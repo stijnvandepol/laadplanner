@@ -32,6 +32,7 @@ class BatteryCfg:
     min_pct: float
     max_w: float
     method: str = 'follow'  # 'follow' = AUTO done by the bridge in passive mode, 'native' = the battery's own AUTO
+    phase: int = 0  # the phase the battery is connected to (1 to 3), 0 = unknown
 
 
 @dataclass
@@ -108,6 +109,22 @@ def decide(
     else:
         demand_w = net_w or 0
     max_current = max([abs(x or 0) for x in phases_a] or [0])
+    # Fuse: what may still be added per phase (W). Batteries share it: every step up of one leaves less for the next. A
+    # battery on an unknown phase may be on any of them, so it gets the room of the busiest phase and claims it on all.
+    budget_w = [(PHASE_MAX_A - abs(phases_a[i] or 0 if i < len(phases_a) else 0)) * 230 for i in range(3)]
+
+    def phases_of(cfg: BatteryCfg) -> tuple[int, ...]:
+        i = cfg.phase - 1
+        return (i,) if 0 <= i < len(phases_a) and phases_a[i] is not None else (0, 1, 2)
+
+    def fuse_room(cfg: BatteryCfg, own_w: float) -> float:
+        # own_w: what the battery does now, + = charging (already in the measured current), - = delivering (the
+        # demand it hides comes back on the phase when it starts to charge)
+        return math.floor((min(budget_w[i] for i in phases_of(cfg)) + own_w) / 50) * 50
+
+    def claim(cfg: BatteryCfg, own_w: float, new_w: float) -> None:
+        for i in phases_of(cfg):
+            budget_w[i] -= max(0, new_w - own_w)
 
     def reserve_of(cfg: BatteryCfg) -> float:
         return max(cfg.min_pct, HARDWARE_MIN_PCT)
@@ -146,9 +163,10 @@ def decide(
             w = min(w, FOLLOW_NEAR_RESERVE_MAX_W)
         w = max(-cfg.max_w, min(cfg.max_w, w))
         if w < 0:
-            room = math.floor(((PHASE_MAX_A - max_current) * 230 + max(0, now.w or 0)) / 50) * 50
-            w = -min(-w, max(0, room))
+            w = -min(-w, max(0, fuse_room(cfg, now.w or 0)))
         follow_w[cfg.name] = 0 if abs(w) < FOLLOW_MIN_W else int(_js_round(w))
+        if follow_w[cfg.name] < 0:
+            claim(cfg, now.w or 0, -follow_w[cfg.name])
 
     decision = Decision()
 
@@ -188,9 +206,7 @@ def decide(
             note = ' (meter onbekend)'
             report('meter_missing', cfg.name + ': geen meterwaarde, accu vastgehouden op 0 W')
         if action == 'LADEN':
-            # fuse: the highest phase current decides how much more may be drawn
-            room = math.floor(((PHASE_MAX_A - max_current) * 230 + max(0, own_power)) / 50) * 50
-            power = min(power, room)
+            power = min(power, fuse_room(cfg, own_power))
             if temp is not None and temp < COLD_STOP_C:
                 action = 'VASTHOUDEN'
                 note = ' (te koud: ' + _num(temp) + ' C)'
@@ -201,6 +217,7 @@ def decide(
                 note = ' ' + _num(power) + ' W'
 
         if action == 'LADEN':
+            claim(cfg, own_power, power)
             decision.commands.append(Command(cfg.name, action, 'power', int(_js_round(power)), note))
         elif action == 'ONTLADEN':
             decision.commands.append(

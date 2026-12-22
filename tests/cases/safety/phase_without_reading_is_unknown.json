@@ -1,0 +1,46 @@
+{
+  "name": "a phase without a current reading counts as unknown",
+  "input": {
+    "now_minute": 31,
+    "quarter": "2026-12-09T09:30",
+    "net_w": 4600,
+    "phases_a": [
+      20,
+      null,
+      null
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "phase": 2,
+        "soc": 50,
+        "w": 0,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      }
+    ],
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 550
+      }
+    ]
+  }
+}

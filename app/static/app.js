@@ -472,7 +472,7 @@
   }
   $('inst-accu-erbij').addEventListener('click', () => {
     const n = document.querySelectorAll('#inst-accus tr.accu').length + 1;
-    $('inst-accus').querySelector('tbody').append(accuRij({ name: 'accu-' + n, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, controlled: true }, instStand.velden.accu));
+    $('inst-accus').querySelector('tbody').append(accuRij({ name: 'accu-' + n, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, phase: 0, controlled: true }, instStand.velden.accu));
     accuKnoppen();
   });
   $('inst-form').addEventListener('submit', e => {

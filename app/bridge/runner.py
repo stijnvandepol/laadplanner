@@ -92,6 +92,7 @@ def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[
     (the household profile), never from defaults here."""
     config = config or {}
     minimum, limit = config.get('min') or {}, config.get('max_w') or {}
+    phases = config.get('fase') if isinstance(config.get('fase'), dict) else {}
     out, problems = [], []
     for item in ((config.get('config') or {}).get('accus')) or []:
         if not isinstance(item, dict) or not isinstance(item.get('naam'), str):
@@ -104,7 +105,8 @@ def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[
         if min_pct is None or max_w is None or max_w <= 0:
             problems.append(f'{name}: staat niet (meer) in het profiel van de container, niet aangestuurd')
             continue
-        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow'))
+        phase = phases.get(name)  # absent from an older container: unknown
+        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow', phase if phase in (1, 2, 3) else 0))
     return out, problems
 
 

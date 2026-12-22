@@ -21,6 +21,7 @@ class BatteryConfig:
     capacity_kwh: float = 5.12
     max_w: float = 2500  # max charge and discharge power
     controlled: bool = True  # False: does not take part in the plan
+    phase: int = 0  # the phase it is connected to (1 to 3), for the fuse check of the link; 0 = unknown
 
 
 @dataclass(frozen=True)

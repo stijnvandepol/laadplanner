@@ -189,7 +189,37 @@ class Step(ServerCase):
                 self.assertIn('| container |', result['summary'])
                 # the batteries are commanded in parallel, so the order of the cards says nothing
                 by_device = lambda cards: sorted(cards, key=lambda card: card['id'])  # noqa: E731
-                self.assertEqual(by_device(result['cards']), by_device(fa.js_cards(fixture)))
+                got, old = by_device(result['cards']), by_device(fa.js_cards(fixture))
+                if name in self.SHARED_FUSE:
+                    self.check_shared_fuse(fixture, got, old)
+                else:
+                    self.assertEqual(got, old)
+
+    # Two batteries charge and the old script gave each of them all the room on the fuse. The link lets them share it
+    # (they may be on one phase), so there the power is lower on purpose.
+    SHARED_FUSE = {
+        'config_bijgesteld',
+        'geen_prijsvoorspelling',
+        'winter_avondpiek_middag',
+        'winter_vlak_ochtend',
+        'zekering_krap',
+    }
+
+    def check_shared_fuse(self, fixture, got, old):
+        self.assertEqual([c['id'] for c in got], [c['id'] for c in old])
+        amps, before = self.phase_amps(fixture)
+        charge = [-c['args']['power'] for c in got]
+        self.assertLess(sum(charge), sum(-c['args']['power'] for c in old))
+        self.assertTrue(all(w >= 0 for w in charge))
+        after = amps + sum(max(0, new - own) for new, own in zip(charge, before, strict=True)) / 230
+        self.assertLessEqual(after, 25 * 0.9)
+        self.assertGreater(after, 25 * 0.9 - 300 / 230)  # and the room is used, down to the smallest charging power
+
+    def phase_amps(self, fixture):
+        devices = fixture['invoer']['apparaten']
+        amps = max(abs(devices[fa.METER].get(f'measure_current.l{i}') or 0) for i in (1, 2, 3))
+        own = [devices[d].get('measure_power_ongrid') or 0 for d in sorted(fa.DEVICE_IDS.values())]
+        return amps, own
 
     def test_answer_follows_the_protocol(self):
         _, _, answer = self.run_fixture('winter_avondpiek_middag')

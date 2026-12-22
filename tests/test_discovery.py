@@ -20,6 +20,7 @@ import conf  # noqa: E402
 import discovery  # noqa: E402
 import server  # noqa: E402
 import storage  # noqa: E402
+from planner.config import BatteryConfig  # noqa: E402
 
 DEVICES = [
     {
@@ -91,9 +92,9 @@ class Unit(unittest.TestCase):
     def test_generated_script_uses_the_choice_and_still_parses(self):
         mapping = discovery.checked_mapping(CHOICE, DEVICES, ['accu-1', 'accu-2'])
         text = Path(conf.SCRIPT_PATH).read_text(encoding='utf-8')
-        out = discovery.fill_script(text, mapping, {'accu-1': 30, 'accu-2': 12})
+        out = discovery.fill_script(text, mapping, {'accu-1': BatteryConfig('accu-1', 30, max_w=800, phase=2)})
         self.assertIn("const METER = { id: 'p1-id' };", out)
-        self.assertIn("{ name: 'accu-1', id: 'bat-1', driver: 'marstek_venus', min: 30 }", out)
+        self.assertIn("{ name: 'accu-1', id: 'bat-1', driver: 'marstek_venus', min: 30, maxW: 800, phase: 2 }", out)
         self.assertIn("{ name: 'zon-dak', id: 'pv-1', capability: 'measure_power' }", out)
         self.assertNotIn('homey-id-venus1', out)
         self.assertEqual(out.count('const BATTERIES = ['), 1)

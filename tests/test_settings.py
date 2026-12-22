@@ -247,5 +247,20 @@ class SolarStart(unittest.TestCase):
             settings.checked_profile(PlannerConfig(), {'pv_kwp': 400})
 
 
+class BatteryPhase(unittest.TestCase):
+    BATTERY = {'name': 'accu-1', 'min_pct': 12, 'capacity_kwh': 5.12, 'max_w': 2500}
+
+    def phase(self, **extra):
+        change = {'batteries': [{**self.BATTERY, **extra}]}
+        return settings.checked_profile(settings.PlannerConfig(), change).batteries[0].phase
+
+    def test_optional_and_whole_from_0_to_3(self):
+        self.assertEqual(self.phase(), 0)  # a profile or export from before the phase existed
+        self.assertEqual([self.phase(phase=p) for p in (0, 1, 2.0, 3)], [0, 1, 2, 3])
+        for bad in (4, -1, 1.5, '1', None, True):
+            with self.subTest(bad), self.assertRaises(settings.Invalid):
+                self.phase(phase=bad)
+
+
 if __name__ == '__main__':
     unittest.main()

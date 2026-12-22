@@ -23,7 +23,7 @@ async function runCase(c) {
     devices[IDS[n]] = { measure_battery: b.soc, measure_power_ongrid: b.w, measure_temperature: b.temp, last_message_received: b.silent_s };
     if (b.previous) store.laadplan_actie[b.name] = b.previous;
   });
-  const batteries = '[' + i.batteries.map((b, n) => `{ name: '${b.name}', id: '${IDS[n]}', driver: 'marstek_venus', min: ${b.min_pct}, maxW: ${b.max_w}, autoMethod: '${b.method}' }`).join(', ') + ']';
+  const batteries = '[' + i.batteries.map((b, n) => `{ name: '${b.name}', id: '${IDS[n]}', driver: 'marstek_venus', min: ${b.min_pct}, maxW: ${b.max_w}, autoMethod: '${b.method}', phase: ${b.phase || 0} }`).join(', ') + ']';
   const answer = {
     v: 1, gemaakt: new Date(nowMs).toISOString(), strategie: 'test',
     opdrachten: i.answer.opdrachten.map(o => ({ ...o, geldig_tot: new Date(nowMs + 17 * 60000).toISOString(), reden: 'test' })),

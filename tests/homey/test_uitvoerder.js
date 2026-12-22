@@ -262,9 +262,9 @@ const tests = {
   async 'status: new commands are checked and executed, the plan is kept'() {
     const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)] };
     const r = await runLink({ devices: devices({ amps: [15, 1, 1] }), fetch: ok(changed), nowMs: NOW, args: ['status'], store: { laadplan: { regels: [1] } } });
-    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -1700', 'venus2 passive_mode -1700']);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -1700', 'venus2 passive_mode 0'], 'they share the room on the fuse');
     assert.deepStrictEqual(r.store.laadplan, { regels: [1] });
-    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'LADEN' });
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'VASTHOUDEN' });
   },
   async 'status: an answer with sturen: false commands nothing'() {
     const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)], sturen: false };

@@ -56,6 +56,8 @@ const BATTERIES = [
   { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 },
 ];
 // Another kind of battery: { name: 'accu-1', id: '...', driver: 'homey_target_power', min: 20, maxW: 2200 }
+// phase: 1, 2 or 3 = the phase the battery is connected to. Without it batteries share the room on the busiest phase.
+// maxW: the highest power for this battery, for example 800 on a normal socket.
 // min is only kept by this script when it is above HARDWARE_MIN_PCT below; set that to what your battery guards itself.
 
 // safety (always applies, also when the container says otherwise)
@@ -260,6 +262,14 @@ const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => x[0] === quar
 const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW || 0);
 const run = live ? (f => f()) : (async () => {});   // trial: no flow cards
 const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
+// fuse: what may still be added per phase (W). Batteries share it: every step up of one leaves less for the next. A
+// battery without a known phase may be on any of them, so it gets the room of the busiest phase and claims it on all.
+// ownW: what the battery does now, + = charging (already in the measured current), - = delivering (the demand it hides
+// comes back on the phase when it starts to charge).
+const fuseBudgetW = phases.map(x => (PHASE_MAX_A - Math.abs(x || 0)) * 230);
+const phasesOf = b => (b.phase >= 1 && b.phase <= 3 && phases[b.phase - 1] != null ? [b.phase - 1] : [0, 1, 2]);
+const fuseRoom = (b, ownW) => Math.floor((Math.min(...phasesOf(b).map(i => fuseBudgetW[i])) + ownW) / 50) * 50;
+const claimFuse = (b, ownW, newW) => { for (const i of phasesOf(b)) fuseBudgetW[i] -= Math.max(0, newW - ownW); };
 const done = [];
 const reserveOf = b => Math.max(b.min, HARDWARE_MIN_PCT);
 const requestedAction = b => { const o = answer.opdrachten.find(x => x && x.naam === b.name) || {}; return ACTIONS.includes(o.actie) ? o.actie : 'AUTO'; };
@@ -275,8 +285,9 @@ for (const b of followers) {
   let w = houseW / followers.length * (houseW > 0 ? FOLLOW_FACTOR : 1);
   if (w > 0 && b.now.soc != null && b.now.soc - reserveOf(b) < FOLLOW_NEAR_RESERVE_PCT) w = Math.min(w, FOLLOW_NEAR_RESERVE_MAX_W);
   w = Math.max(-b.api.maxW, Math.min(b.api.maxW, w));
-  if (w < 0) w = -Math.min(-w, Math.max(0, Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, b.now.w || 0)) / 50) * 50));
+  if (w < 0) w = -Math.min(-w, Math.max(0, fuseRoom(b, b.now.w || 0)));
   followW[b.name] = Math.abs(w) < FOLLOW_MIN_W ? 0 : Math.round(w);
+  if (followW[b.name] < 0) claimFuse(b, b.now.w || 0, -followW[b.name]);
 }
 // every battery on its own: a failure of one does not stop the other
 await Promise.all(BATTERIES.map(async b => {
@@ -296,14 +307,13 @@ await Promise.all(BATTERIES.map(async b => {
     if (blockedByReserve(b, action)) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
     if (action === 'AUTO' && b.method === 'follow' && houseW == null) { action = 'VASTHOUDEN'; note = ' (meter onbekend)'; report(b.name + ': geen meterwaarde, accu vastgehouden op 0 W'); }
     if (action === 'LADEN') {
-      // fuse: the highest phase current decides how much more may be drawn
-      const room = Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, ownPower)) / 50) * 50;
-      power = Math.min(power, room);
+      power = Math.min(power, fuseRoom(b, ownPower));   // up to the first await this runs battery by battery, so the budget is right
       if (temp != null && temp < COLD_STOP_C) { action = 'VASTHOUDEN'; note = ' (te koud: ' + temp + ' C)'; }
       else if (power < MIN_CHARGE_W) { action = 'VASTHOUDEN'; note = ' (geen ruimte op de zekering, ' + round(maxCurrent, 1) + ' A)'; }
       else if (power < maxW) note = ' ' + power + ' W';
     }
 
+    if (action === 'LADEN') claimFuse(b, ownPower, power);
     if (action === 'LADEN') await run(() => b.api.power(b.id, power, b));
     else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power), b));
     else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0, b));

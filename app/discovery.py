@@ -110,16 +110,24 @@ def _js(value: str) -> str:
     return "'" + value + "'"
 
 
-def fill_script(text: str, mapping: dict[str, Any], minimums: dict[str, float]) -> str:
-    """The script with METER, SOLAR and BATTERIES replaced by the mapping. Raises RuntimeError if the script
+def _limits(battery: Any) -> str:
+    if battery is None:
+        return ', min: 12'
+    phase = f', phase: {int(battery.phase)}' if battery.phase else ''
+    return f', min: {battery.min_pct:g}, maxW: {battery.max_w:g}{phase}'
+
+
+def fill_script(text: str, mapping: dict[str, Any], batteries: dict[str, Any]) -> str:
+    """The script with METER, SOLAR and BATTERIES replaced by the mapping; reserve, power limit and phase come from
+    ``batteries`` (name -> BatteryConfig). Raises RuntimeError if the script
     no longer has the three blocks in the expected shape."""
     solar_lines = [
         f"  {{ name: {_js(z['naam'])}, id: {_js(z['id'])}, capability: {_js(z['capability'])} }}"
         for z in mapping['zon']
     ]
     battery_lines = [
-        f"  {{ name: {_js(b['naam'])}, id: {_js(b['id'])}, driver: {_js(b['driver'])}, "
-        f"min: {minimums.get(b['naam'], 12):g} }}"
+        f"  {{ name: {_js(b['naam'])}, id: {_js(b['id'])}, driver: {_js(b['driver'])}"
+        f"{_limits(batteries.get(b['naam']))} }}"
         for b in mapping['accus']
     ]
     solar, batteries = ',\n'.join(solar_lines), ',\n'.join(battery_lines)
