@@ -11,14 +11,14 @@
   const PEIL_MS = 5000;               // how often a screen that waits for the link looks again
   const GEEN_ZON_KWP = 0.01;          // 0 means "unknown, learn it"; a house without panels must not be planned with sun
   const RICHTINGEN = [[-90, 'oost'], [-45, 'zuidoost'], [0, 'zuid'], [45, 'zuidwest'], [90, 'west'], [180, 'noord']];
-  const ZEKERINGEN = [25, 35, 40, 50, 63, 80];
+  const ZEKERINGEN = [16, 20, 25, 35, 40, 50, 63, 80];
 
-  let doel = null, w = null, inst = null, a = null, timer = null, ronde = 0;
+  let doel = null, w = null, inst = null, a = null, opgeslagen = false, timer = null, ronde = 0;
 
   // ---------- pure helpers (tested under node) ----------
   const getal = v => { const n = Number(String(v).trim().replace(',', '.')); return String(v).trim() === '' || !isFinite(n) ? null : n; };
   const preset = (lijst, id) => (lijst || []).find(x => x.id === id) || null;
-  const nieuweAccu = (naam, p) => ({ name: naam, min_pct: p ? p.min_pct : 15, capacity_kwh: p ? p.capacity_kwh : 5, max_w: p ? p.vermogens.groep : 2500, phase: 0, controlled: true });
+  const nieuweAccu = (naam, p) => ({ name: naam, min_pct: p ? p.min_pct : 15, capacity_kwh: p ? p.capacity_kwh : 5, max_w: p ? p.vermogens.stopcontact : 800, phase: 0, controlled: true });
   // the list made as long as asked: existing batteries stay, new ones get the first free accu-<n>
   function metAantal(accus, n, p) {
     const uit = accus.slice(0, n);
@@ -29,28 +29,35 @@
   function beginAntwoorden(wiz, d) {
     const pr = d.profiel || {};
     const past = q => (pr.batteries || []).length > 0 && pr.batteries.every(b => b.capacity_kwh === q.capacity_kwh);
-    const p = preset(wiz.accus, wiz.accu) || (wiz.bevestigd ? (wiz.accus || []).find(past) : (wiz.accus || [])[0]) || null;
+    // a stored profile only counts as a known battery when every capacity fits it
+    const p = (wiz.bevestigd ? (wiz.accus || []).find(past) : (wiz.accus || [])[0]) || null;
     const accus = wiz.bevestigd ? (pr.batteries || []).slice().sort((x, y) => x.name.localeCompare(y.name)).map(b => ({ ...b })) : metAantal([], 1, p);
     const bron = pr.price_source;
     return {
-      model: p ? p.id : 'anders', accus,
+      model: p ? p.id : 'anders', modelGekozen: !wiz.bevestigd, accus,
       zekering: pr.main_fuse_a, zon: !(pr.pv_kwp > 0 && pr.pv_kwp <= GEEN_ZON_KWP), kwp: pr.pv_kwp > GEEN_ZON_KWP ? pr.pv_kwp : '',
       richting: wiz.bevestigd ? pr.roof_azimuth : 0, helling: pr.roof_tilt,
       contract: bron === 'vast' ? 'vast' : bron === 'frank' ? 'frank' : 'dynamisch',
       opslag: pr.price_markup, belasting: pr.price_energy_tax, vast: pr.fixed_price, vastNacht: pr.fixed_price_night || '', terug: pr.fixed_feed_in,
     };
   }
+  // another kind of battery was chosen: its figures for all of them (a normal socket until the user says otherwise)
+  function metModel(accus, p) {
+    if (!p) return accus;
+    return accus.map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : p.vermogens.stopcontact }));
+  }
   // the answers as a profile for POST /api/instellingen
   function profielVan(x, presets, bronnen) {
     const p = preset(presets, x.model);
     const uit = {
-      batteries: x.accus.map(b => ({ ...b, ...(p ? { capacity_kwh: p.capacity_kwh } : {}) })),
+      batteries: x.accus.map(b => ({ ...b })),
       main_fuse_a: x.zekering,
       pv_kwp: x.zon ? (getal(x.kwp) || 0) : GEEN_ZON_KWP,
       price_source: bronnen[x.contract],
     };
     // what the battery guards by itself; unknown for another make: 0, so the planner keeps every reserve itself
-    uit.hardware_min_pct = p ? p.hardware_min_pct : 0;
+    // A profile that was there already keeps its own value.
+    if (x.modelGekozen) uit.hardware_min_pct = p ? p.hardware_min_pct : 0;
     if (x.zon) Object.assign(uit, { roof_azimuth: x.richting, roof_tilt: x.helling });
     if (x.contract === 'dynamisch') Object.assign(uit, { price_markup: x.opslag, price_energy_tax: x.belasting });
     if (x.contract === 'vast') Object.assign(uit, { fixed_price: x.vast, fixed_feed_in: x.terug, fixed_price_night: getal(x.vastNacht) || 0 });
@@ -62,7 +69,10 @@
   function controleRegels(controles, route) {
     const uit = [];
     for (const c of controles || []) {
-      if (c.id === 'script') uit.push(['wiz.c.link_' + route + (c.staat === 'ok' ? '' : '_nee'), c.staat === 'ok' ? 'ok' : 'wacht']);
+      if (c.id === 'script') {
+        const goed = c.staat === 'ok' && (c.link === 'bridge') === (route === 'bridge');   // the chosen link, not the old one
+        uit.push(['wiz.c.link_' + route + (goed ? '' : '_nee'), goed ? 'ok' : 'wacht']);
+      }
       else if (c.id === 'meter') uit.push(['wiz.c.meter' + (c.staat === 'ok' ? '' : '_nee'), c.staat === 'ok' ? 'ok' : 'wacht']);
       else if (c.id === 'accu') uit.push(['wiz.c.accu' + (c.staat === 'ok' ? '' : '_nee'), c.staat === 'ok' ? 'ok' : 'wacht', { naam: c.naam, soc: c.soc == null ? '' : Math.round(c.soc) }]);
       else if (c.id === 'bron' && c.staat === 'fout') uit.push(['wiz.c.bron_nee', 'fout', { naam: c.naam }]);
@@ -93,10 +103,24 @@
   const fout = el('p', { className: 'bridge-fout', role: 'alert' });
   const antwoordFout = async r => ((await r.json().catch(() => ({}))).fout) || ('HTTP ' + r.status);
 
+  // An installation that may command batteries right now: say so, with the way back to trial. Nothing on trial.
+  function echtMelding() {
+    if (w.proef) return [];
+    const knop = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('start.zet_proef') });
+    const kaart = el('section', { className: 'kaart', role: 'note' }, el('strong', { textContent: t('wiz.echt') }), el('p', { className: 'knoppen' }, knop));
+    knop.addEventListener('click', async () => {
+      const r = await post('/api/sturing', { sturen: false });
+      if (!r.ok) { fout.textContent = await antwoordFout(r); return; }
+      w.proef = true;
+      kaart.replaceChildren(el('strong', { textContent: t('wiz.nu_proef') }));
+    });
+    return [kaart];
+  }
+
   // ---------- screens: each gives its content, and optionally volgende() -> true to go on or a text that says why not ----------
   const SCHERMEN = {
     welkom: () => ({
-      inhoud: [tekst('wiz.welkom_1'), tekst('wiz.welkom_2'), tekst('wiz.welkom_3'),
+      inhoud: [tekst('wiz.welkom_1'), tekst('wiz.welkom_2'), ...(w.proef || !w.kan_wijzigen ? [tekst('wiz.welkom_3')] : echtMelding()),
         ...(w.kan_wijzigen ? [] : [el('p', { className: 'bridge-fout', textContent: t('start.wachtwoord_nodig') })])],
       kan: w.kan_wijzigen,
     }),
@@ -130,7 +154,7 @@
       };
       const model = keuzes('wiz-model', t('wiz.model_vraag'), [
         ...(w.accus || []).map(p => [p.id, p.naam, t('wiz.model_bekend', { kwh: p.capacity_kwh.toLocaleString(locale) })]),
-        ['anders', t('wiz.model_anders'), t('wiz.model_anders_uitleg')]], a.model, v => { a.model = v; teken(); });
+        ['anders', t('wiz.model_anders'), t('wiz.model_anders_uitleg')]], a.model, v => { a.model = v; a.modelGekozen = true; a.accus = metModel(a.accus, preset(w.accus, v)); teken(); });
       const aantal = kies(Array.from({ length: inst.velden.max_accus }, (_, i) => [i + 1, String(i + 1)]), a.accus.length,
         v => { a.accus = metAantal(a.accus, Number(v), preset(w.accus, a.model)); teken(); });
       teken();
@@ -194,7 +218,7 @@
             const s = await post('/api/sturing', { strategie: strategieVan(a) });
             if (!s.ok) return antwoordFout(s);
           }
-          inst = null; a = null;       // saved: the next visit starts from the stored profile
+          opgeslagen = true;           // the next visit of these screens starts from the stored profile
           return true;
         },
       };
@@ -207,8 +231,8 @@
         lijst.replaceChildren(...regels.map(([k, staat, vars]) => el('li', { className: 'wiz-' + staat }, el('span', { className: 'wiz-teken', 'aria-hidden': 'true', textContent: { ok: '✓', wacht: '…', fout: '!' }[staat] }), t(k, vars))));
       };
       return {
-        inhoud: [tekst('wiz.controle_1'), lijst, el('h3', { className: 'bridge-h', textContent: t('wiz.live_kop') }),
-          el('ol', { className: 'start-lijst' }, ...[1, 2, 3].map(i => el('li', { textContent: t('wiz.live.' + (w.route || 'homey') + '_' + i) }))), tekst('wiz.live_noot')],
+        inhoud: [tekst('wiz.controle_1'), lijst, ...echtMelding(), el('h3', { className: 'bridge-h', textContent: t('wiz.live_kop') }),
+          el('ol', { className: 'start-lijst' }, ...[1, 2, 3].map(i => el('li', { textContent: t('wiz.live.' + (w.route || 'homey') + '_' + i) }))), ...(w.proef ? [tekst('wiz.live_noot')] : [])],
         peil, knop: 'wiz.klaar',
         volgende: async () => { const r = await bewaar({ klaar: true }); if (r === true) location.hash = 'overzicht'; return r; },
       };
@@ -263,27 +287,32 @@
   const stop = () => { clearTimeout(timer); timer = null; };
   const zichtbaar = () => doel && doel.isConnected && !doel.closest('[hidden]');
 
-  async function ga(stap) {
+  async function ga(stap, viaTerug) {
     const r = await bewaar({ stap });
     if (r !== true) { fout.textContent = r; return; }
-    await teken();
+    await teken(viaTerug);
     const kop = doel.querySelector ? doel.querySelector('h2') : null;
     if (kop) { kop.focus(); if (window.scrollTo) window.scrollTo(0, 0); }
   }
 
-  async function teken() {
+  // viaTerug: the user came here with the button Back, so starting from the stored profile is what they expect
+  async function teken(viaTerug) {
     stop();
     const mijn = ++ronde;
     fout.textContent = '';
     let stap = STAPPEN.includes(w.stap) ? w.stap : STAPPEN[0];
     if (!w.kan_wijzigen) stap = STAPPEN[0];
+    // The answers live in this page. After a reload they are gone: start again at the first of these screens, or the
+    // ones already given would be replaced by defaults without a word.
+    if (opgeslagen && ['accus', 'huis', 'contract'].includes(stap)) { a = null; inst = null; opgeslagen = false; }
+    if (!a && !viaTerug && ['huis', 'contract'].includes(stap)) stap = 'accus';
     const i = STAPPEN.indexOf(stap);
     if (!inst && i >= 2 && i <= 4) inst = await haal('/api/instellingen');
     if (!a && inst) a = beginAntwoorden(w, inst);
     const scherm = await SCHERMEN[stap]();
     if (mijn !== ronde) return;                     // another draw started meanwhile
     const terug = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('wiz.terug_knop'), hidden: i === 0 });
-    terug.addEventListener('click', () => ga(STAPPEN[i - 1]));
+    terug.addEventListener('click', () => ga(STAPPEN[i - 1], true));
     const verder = el('button', { type: 'button', className: 'knop knop-hoofd bt-knop', textContent: t(scherm.knop || (i === 0 ? 'wiz.beginnen' : 'wiz.verder')), disabled: scherm.kan === false });
     verder.addEventListener('click', async () => {
       if (verder.disabled) return;
@@ -297,7 +326,7 @@
       verder.disabled = false;
     });
     const over = el('button', { type: 'button', className: 'wiz-link', textContent: t('wiz.overslaan'), disabled: !w.kan_wijzigen });
-    over.addEventListener('click', async () => { const r = await bewaar({ klaar: true }); if (r === true) { stop(); a = null; inst = null; S.laad(); } else fout.textContent = r; });
+    over.addEventListener('click', async () => { const r = await bewaar({ klaar: true }); if (r === true) { stop(); a = null; inst = null; opgeslagen = false; S.laad(); } else fout.textContent = r; });
     doel.replaceChildren(el('section', { className: 'wizard' },
       el('p', { className: 'kaart-sub', textContent: t('wiz.stap', { n: i + 1, totaal: STAPPEN.length }) }),
       el('progress', { max: STAPPEN.length, value: i + 1, 'aria-label': t('wiz.voortgang') }),
@@ -324,12 +353,12 @@
     const knop = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('wiz.start_knop'), disabled: !staat.kan_wijzigen });
     const melding = el('p', { className: 'bridge-fout', role: 'alert' });
     knop.addEventListener('click', async () => {
-      a = null; inst = null;
+      a = null; inst = null; opgeslagen = false;
       const r = await bewaar({ klaar: false, stap: STAPPEN[0] });
       if (r === true) S.laad(); else melding.textContent = r;
     });
     return el('section', { className: 'kaart start-stap' }, el('h2', { textContent: t('wiz.uitnodiging_kop') }), tekst('wiz.uitnodiging'), el('p', { className: 'knoppen' }, knop), melding);
   }
 
-  window.Wizard = { toon, uitnodiging, getal, metAantal, beginAntwoorden, profielVan, strategieVan, controleRegels };
+  window.Wizard = { toon, uitnodiging, getal, metAantal, metModel, beginAntwoorden, profielVan, strategieVan, controleRegels };
 })();

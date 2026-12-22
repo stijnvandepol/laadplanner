@@ -90,6 +90,12 @@ class State(FreshDatabase):
         api.api_wizard_zet({'stap': 'controle'})
         self.assertIs(self.kv('steer'), True)
 
+    def test_a_home_that_runs_on_the_built_in_profile_counts_as_configured(self):
+        self.put('laatste_ontvangst', '2026-12-01T10:00:00+00:00')  # it reports, but never saved a setting
+        view = api.api_wizard()
+        self.assertEqual((view['tonen'], view['bevestigd'], view['proef']), (False, True, False))
+        self.assertFalse(api.api_wizard_zet({'klaar': False, 'stap': 'welkom'})['proef'])
+
     def test_refuses_nonsense_and_stores_nothing(self):
         for bad in (
             {},

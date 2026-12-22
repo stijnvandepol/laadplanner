@@ -445,7 +445,10 @@ def _wizard_view(con):
     state = stored if isinstance(stored, dict) else {}
     return {'tonen': not state['klaar'] if state else _untouched(con), 'stap': state.get('stap') or WIZARD_STEPS[0],
             'route': state.get('route'), 'accu': state.get('accu'), 'accus': accu_presets(),
-            'bevestigd': bool(kv_lees(con, 'setup_klaar')[0]), 'kan_wijzigen': bool(conf.WACHTWOORD)}
+            # the profile counts as the user's own once it was saved or a link worked with it
+            'bevestigd': bool(kv_lees(con, 'setup_klaar')[0]) or not _untouched(con),
+            'proef': _untouched(con) or control.read_state(con, kv_lees)['sturen'] is False,
+            'kan_wijzigen': bool(conf.WACHTWOORD)}
 
 
 def api_wizard():
@@ -508,9 +511,10 @@ def homey_script(host=None):
         tekst = f.read()
     with db() as con:
         keuze = kv_lees(con, 'koppeling_keuze')[0]
-        batteries = {b.name: b for b in settings.read_profile(con, kv_lees).batteries}
+        profile = settings.read_profile(con, kv_lees)
+    tekst = discovery.fill_fuse(tekst, profile.main_fuse_a)
     if keuze:
-        tekst = discovery.fill_script(tekst, keuze, batteries)
+        tekst = discovery.fill_script(tekst, keuze, {b.name: b for b in profile.batteries})
     url, token = container_url(host), conf.TOKEN
     tekst, n1 = re.subn(r"^const CONTAINER_URL = '[^']*';", lambda _m: f"const CONTAINER_URL = '{url}';",
                         tekst, count=1, flags=re.M)
@@ -559,8 +563,9 @@ def api_bridge(nu=None):
         _bridge_contact(con, nu)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-        phase = {b.name: b.phase for b in settings.read_profile(con, kv_lees).batteries if b.controlled and b.phase}
-    return {'config': config, 'min': minimum, 'max_w': limit, 'fase': phase}
+        profile = settings.read_profile(con, kv_lees)
+        phase = {b.name: b.phase for b in profile.batteries if b.controlled and b.phase}
+    return {'config': config, 'min': minimum, 'max_w': limit, 'fase': phase, 'zekering_a': profile.main_fuse_a}
 
 
 def api_bridge_dashboard():

@@ -141,3 +141,12 @@ def fill_script(text: str, mapping: dict[str, Any], batteries: dict[str, Any]) -
         if n != 1:
             raise RuntimeError('Accu-Uitvoerder.js heeft METER, SOLAR of BATTERIES niet meer in de verwachte vorm')
     return text
+
+
+def fill_fuse(text: str, main_fuse_a: float) -> str:
+    """The script with the main fuse of the profile. The script itself never counts more than 25 A per phase."""
+    line = f'const MAIN_FUSE_A = {main_fuse_a:g};'
+    text, n = re.subn(r'^const MAIN_FUSE_A = [\d.]+;', line, text, count=1, flags=re.M)
+    if n != 1:
+        raise RuntimeError('Accu-Uitvoerder.js heeft MAIN_FUSE_A niet meer in de verwachte vorm')
+    return text

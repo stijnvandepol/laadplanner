@@ -30,7 +30,7 @@ async function runCase(c) {
     plan: i.answer.plan || [[i.quarter, 'VASTHOUDEN', 0, 45, 0.3, i.net_w || 0, 0]],
     adviezen: [],
   };
-  const r = await runLink({ devices, store, nowMs, batteries, fetch: async () => ({ ok: true, status: 200, json: async () => answer }) });
+  const r = await runLink({ devices, store, nowMs, batteries, mainFuseA: i.main_fuse_a || 25, fetch: async () => ({ ok: true, status: 200, json: async () => answer }) });
   const byId = Object.fromEntries(IDS.map((id, n) => [id.replace('homey-id-', ''), n]));
   const commands = r.cards.filter(x => x.id.includes('marstek')).map(x => {
     const [device, card] = x.id.split(':');
@@ -44,7 +44,7 @@ async function runCase(c) {
   return { commands, reports: notices.map(reportCode).sort() };
 }
 
-(async () => {
+if (require.main === module) (async () => {
   let failed = 0, ran = 0, skipped = 0;
   for (const file of fs.readdirSync(DIR).filter(f => f.endsWith('.json')).sort()) {
     const c = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8'));
@@ -59,3 +59,5 @@ async function runCase(c) {
   console.log(`${ran} passed, ${failed} failed, ${skipped} skipped`);
   process.exit(failed || !ran ? 1 : 0);
 })();
+
+module.exports = { runCase };

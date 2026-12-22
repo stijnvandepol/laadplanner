@@ -555,7 +555,7 @@
   "bt.past_niet_uitleg": "The saved driver belongs to another kind of device. Choose another driver. Saving with this choice is refused; nothing is lost silently.",
   "bt.wachtwoord_opnieuw": "Enter the password again: you changed a setting of this device (such as the address). A saved password is only sent with exactly the saved settings.",
   "wiz.uitnodiging_kop": "Installation wizard",
-  "wiz.uitnodiging": "Go through the whole installation again, screen by screen. You see your current settings and nothing changes until you save them.",
+  "wiz.uitnodiging": "Go through the whole installation again, screen by screen. You see your current settings; nothing changes until you save them at the contract.",
   "wiz.start_knop": "Start the wizard",
   "wiz.stap": "Step {n} of {totaal}",
   "wiz.voortgang": "Progress of the wizard",
@@ -597,7 +597,7 @@
   "wiz.vul_alles": "Fill in every field of {naam}.",
   "wiz.kop.huis": "Your home",
   "wiz.zekering": "Main fuse per phase",
-  "wiz.zekering_uitleg": "For 3x25 A choose 25 A. Charging stops before the fuse is full. If you do not know, choose 25 A.",
+  "wiz.zekering_uitleg": "For 3x25 A choose 25 A. Charging stops before the fuse is full. With a bigger fuse too, charging never goes above 22.5 A per phase. If you do not know, look in the meter cupboard.",
   "wiz.zon_vraag": "Do you have solar panels?",
   "wiz.zon_ja": "Yes",
   "wiz.zon_ja_uitleg": "The planner keeps room for solar power",
@@ -674,5 +674,7 @@
   "bt.label.homewizard_p1.host": "IP address of the P1 meter",
   "wiz.fase": "Phase in the meter cupboard",
   "wiz.fase_onbekend": "I do not know, or I have one phase only",
-  "wiz.fase_uitleg": "With the phase known, batteries on different phases can charge at full power at once. Without a choice they safely share the room on the busiest phase."
+  "wiz.fase_uitleg": "Only fill in the phase if you are sure. Batteries on different phases can then charge at full power at once. Without a choice they safely share the room on the busiest phase.",
+  "wiz.echt": "Mind: this installation may really control right now. What you save in the wizard counts for your batteries at once.",
+  "wiz.nu_proef": "On trial: nothing is commanded any more."
 }

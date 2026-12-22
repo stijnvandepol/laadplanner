@@ -30,6 +30,7 @@ def run_input(i: dict):
         phases_a=i['phases_a'],
         batteries=batteries,
         answer=i['answer'],
+        main_fuse_a=i.get('main_fuse_a', 25),
     )
 
 

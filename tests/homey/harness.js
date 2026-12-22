@@ -8,10 +8,11 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // devices: { id: { capability: value } }; failing: device ids whose flow cards throw; returns { summary, cards, store, request }
 // nativeAuto: the batteries use their own AUTO (the old script did), to compare with the old script's cards
 // batteries: JavaScript source of another BATTERIES list, to test another driver or household
-async function runLink({ url = 'http://container', devices, store = {}, fetch, nowMs = Date.now(), live = true, failing = [], args = [], batteries = null, nativeAuto = false }) {
+async function runLink({ url = 'http://container', devices, store = {}, fetch, nowMs = Date.now(), live = true, failing = [], args = [], batteries = null, nativeAuto = false, mainFuseA = 25 }) {
   const code = SCRIPT.replace("const CONTAINER_URL = '';", `const CONTAINER_URL = '${url}';`)
     .replace("const CONTAINER_TOKEN = '';", "const CONTAINER_TOKEN = 'test';")
     .replace('const LIVE = false;', `const LIVE = ${live};`)
+    .replace('const MAIN_FUSE_A = 25;', `const MAIN_FUSE_A = ${mainFuseA};`)
     .replace(/const BATTERIES = \[[\s\S]*?\n\];/, m => (batteries ? `const BATTERIES = ${batteries};` : nativeAuto ? m.replace(/driver: 'marstek_venus',/g, "driver: 'marstek_venus', autoMethod: 'native',") : m));
   class FakeDate extends Date {
     constructor(...args) { if (args.length) super(...args); else super(nowMs); }

@@ -555,7 +555,7 @@
   "bt.past_niet_uitleg": "De opgeslagen driver hoort bij een ander soort apparaat. Kies een andere driver. Opslaan met deze keuze wordt geweigerd, er gaat niets stilletjes verloren.",
   "bt.wachtwoord_opnieuw": "Vul het wachtwoord opnieuw in: je hebt een instelling van dit apparaat gewijzigd (zoals het adres). Een opgeslagen wachtwoord gaat alleen mee met precies de opgeslagen instellingen.",
   "wiz.uitnodiging_kop": "Installatiewizard",
-  "wiz.uitnodiging": "Loop de hele installatie nog eens door, scherm voor scherm. Je ziet je huidige instellingen en er verandert niets tot je ze opslaat.",
+  "wiz.uitnodiging": "Loop de hele installatie nog eens door, scherm voor scherm. Je ziet je huidige instellingen; er verandert niets tot je ze bij het contract opslaat.",
   "wiz.start_knop": "Wizard starten",
   "wiz.stap": "Stap {n} van {totaal}",
   "wiz.voortgang": "Voortgang van de wizard",
@@ -597,7 +597,7 @@
   "wiz.vul_alles": "Vul alle velden van {naam} in.",
   "wiz.kop.huis": "Je huis",
   "wiz.zekering": "Hoofdzekering per fase",
-  "wiz.zekering_uitleg": "Bij 3x25 A kies je 25 A. Laden stopt voordat de zekering vol zit. Weet je het niet, kies dan 25 A.",
+  "wiz.zekering_uitleg": "Bij 3x25 A kies je 25 A. Laden stopt voordat de zekering vol zit. Ook met een grotere zekering gaat laden nooit boven 22,5 A per fase. Weet je het niet, kijk dan in de meterkast.",
   "wiz.zon_vraag": "Heb je zonnepanelen?",
   "wiz.zon_ja": "Ja",
   "wiz.zon_ja_uitleg": "De planner houdt ruimte vrij voor zonnestroom",
@@ -674,5 +674,7 @@
   "bt.label.homewizard_p1.host": "IP-adres van de P1-meter",
   "wiz.fase": "Fase in de meterkast",
   "wiz.fase_onbekend": "Weet ik niet, of ik heb maar één fase",
-  "wiz.fase_uitleg": "Is de fase bekend, dan kunnen accu's op verschillende fasen tegelijk op volle kracht laden. Zonder keuze delen ze veilig de ruimte op de drukste fase."
+  "wiz.fase_uitleg": "Vul de fase alleen in als je die zeker weet. Accu's op verschillende fasen kunnen dan tegelijk op volle kracht laden. Zonder keuze delen ze veilig de ruimte op de drukste fase.",
+  "wiz.echt": "Let op: deze installatie mag nu echt sturen. Wat je in de wizard opslaat, geldt meteen voor je accu's.",
+  "wiz.nu_proef": "Staat op proef: er wordt niets meer aangestuurd."
 }

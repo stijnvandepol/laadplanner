@@ -24,15 +24,15 @@ async function open(o = {}) {
   const b = browser();
   b.window.location = { port: '8095', hash: '' };
   b.server = { wizard: { stap: 'welkom', route: null, accu: null, klaar: false, ...o.wizard }, bevestigd: Boolean(o.bevestigd), profiel: o.profiel || PROFIEL,
-    kan: o.kan !== false, controles: [], bridge: { config: null, bridge_gezien: null }, apparaten: [], saved: [], strategie: null };
+    kan: o.kan !== false, proef: !o.echt, controles: [], bridge: { config: null, bridge_gezien: null }, apparaten: [], saved: [], strategie: null };
   const s = b.server;
-  const view = () => ({ tonen: !s.wizard.klaar, stap: s.wizard.stap, route: s.wizard.route, accu: s.wizard.accu, accus: PRESETS, bevestigd: s.bevestigd, kan_wijzigen: s.kan });
+  const view = () => ({ tonen: !s.wizard.klaar, stap: s.wizard.stap, route: s.wizard.route, accu: s.wizard.accu, accus: PRESETS, bevestigd: s.bevestigd, proef: s.proef, kan_wijzigen: s.kan });
   Object.assign(b.routes, {
     'GET /api/wizard': () => ({ json: view() }),
     'POST /api/wizard': body => { Object.assign(s.wizard, body); return { json: view() }; },
     'GET /api/instellingen': () => ({ json: { profiel: s.profiel, voorbeelden: [], leveranciers: LEVERANCIERS, velden: { max_accus: 8, keuzes: { price_source: { opties: { frank: '', dayahead_x: '', vast: '' } } } } } }),
     'POST /api/instellingen': body => { if (o.weiger) return { status: 400, json: { fout: o.weiger } }; s.saved.push(body.profiel); s.profiel = { ...s.profiel, ...body.profiel }; s.bevestigd = true; return { json: {} }; },
-    'POST /api/sturing': body => { s.strategie = body.strategie; return { json: {} }; },
+    'POST /api/sturing': body => { if ('sturen' in body) s.proef = body.sturen === false; else s.strategie = body.strategie; return { json: {} }; },
     'GET /api/sturing': () => ({ json: { kan_wijzigen: s.kan, sturen: false } }),
     'GET /api/status': () => ({ json: { controles: s.controles } }),
     'GET /api/v1/koppeling': () => ({ json: { url: 'http://192.168.1.20:8095', token: 'tok123' } }),
@@ -73,7 +73,7 @@ test('two Marstek batteries with the least possible clicks', async () => {
   assert.strictEqual(b.server.saved.length, 0);     // nothing is saved before the contract
   await b.klik('wiz.opslaan');
   const p = b.server.saved[0];
-  assert.deepStrictEqual(p.batteries, ['accu-1', 'accu-2'].map(name => ({ name, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, phase: 0, controlled: true })));
+  assert.deepStrictEqual(p.batteries, ['accu-1', 'accu-2'].map(name => ({ name, min_pct: 12, capacity_kwh: 5.12, max_w: 800, phase: 0, controlled: true })));   // 2500 W only when asked for
   assert.strictEqual(p.hardware_min_pct, 12);
   assert.strictEqual(p.main_fuse_a, 25);
   assert.strictEqual(p.price_source, 'frank');
@@ -84,11 +84,11 @@ test('two Marstek batteries with the least possible clicks', async () => {
   assert.ok(!b.tekst().includes('start.bridge_kop'));
 });
 
-test('a normal socket gives 800 W and a reserve is kept per battery', async () => {
+test('an own circuit gives 2500 W and a reserve is kept per battery', async () => {
   const b = await open();
   await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
   await b.zet(b.veld('wiz.aantal')[0], '2');
-  await b.zet(b.veld('wiz.aansluiting')[1], '800');
+  await b.zet(b.veld('wiz.aansluiting')[0], '2500');
   await b.zet(b.veld('wiz.reserve')[0], '30');
   await b.zet(b.veld('wiz.fase')[1], '3');
   await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
@@ -202,7 +202,7 @@ test('the check follows the link and stops looking when the tab is hidden or the
   b.server.controles = [{ id: 'script', staat: 'fout' }, { id: 'meter', staat: 'wacht' }, { id: 'accu', staat: 'wacht', naam: 'accu-1' }];
   await b.advance(5000);
   assert.ok(b.tekst().includes('wiz.c.link_bridge_nee'));
-  b.server.controles = [{ id: 'script', staat: 'ok' }, { id: 'meter', staat: 'ok' }, { id: 'accu', staat: 'ok', naam: 'accu-1', soc: 55.4 }, { id: 'bron', staat: 'fout', naam: 'frank' }];
+  b.server.controles = [{ id: 'script', staat: 'ok', link: 'bridge' }, { id: 'meter', staat: 'ok' }, { id: 'accu', staat: 'ok', naam: 'accu-1', soc: 55.4 }, { id: 'bron', staat: 'fout', naam: 'frank' }];
   await b.advance(5000);
   assert.ok(b.tekst().includes('"soc":55'));
   assert.ok(b.tekst().includes('wiz.c.bron_nee'));
@@ -247,6 +247,64 @@ test('an existing installation sees its own settings and keeps its strategy', as
   assert.deepStrictEqual(p.batteries.map(x => [x.name, x.min_pct, x.max_w]), [['accu-1', 30, 1800], ['accu-2', 12, 1800]]);
   assert.deepStrictEqual([p.main_fuse_a, p.pv_kwp, p.roof_azimuth], [28, 5.4, -30]);
   assert.strictEqual(b.server.strategie, null);
+});
+
+test('a reload halfway goes back to the first answers instead of saving defaults', async () => {
+  for (const stap of ['huis', 'contract']) {
+    const b = await open({ wizard: { stap, route: 'homey', accu: 'marstek-venus-e' } });
+    assert.ok(b.tekst().includes('wiz.kop.accus'), stap);
+    await b.klik('wiz.verder');
+    assert.ok(b.tekst().includes('wiz.kop.huis'));
+  }
+});
+
+test('back from connecting shows what was saved', async () => {
+  const b = await open();
+  await b.klik('wiz.beginnen'); await b.kies('homey'); await b.klik('wiz.verder');
+  await b.zet(b.veld('wiz.aantal')[0], '3');
+  await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
+  await b.klik('wiz.terug_knop');
+  assert.ok(b.tekst().includes('wiz.kop.contract'));
+  await b.klik('wiz.terug_knop'); await b.klik('wiz.terug_knop');
+  assert.strictEqual(b.document.body.find('.wiz-accu').length, 3);
+});
+
+test('an installation that is live says so, with a button back to trial', async () => {
+  const b = await open({ echt: true, bevestigd: true, wizard: { stap: 'welkom', route: 'homey' } });
+  assert.ok(b.tekst().includes('wiz.echt'));
+  assert.ok(!b.tekst().includes('wiz.welkom_3'));
+  await b.klik('start.zet_proef');
+  assert.strictEqual(b.server.proef, true);
+  assert.ok(b.tekst().includes('wiz.nu_proef'));
+  const c = await open({ echt: true, bevestigd: true, wizard: { stap: 'controle', route: 'homey' } });
+  assert.ok(c.tekst().includes('wiz.echt') && !c.tekst().includes('wiz.live_noot'));
+});
+
+test('an own profile of another make keeps every value that was not touched', async () => {
+  const eigen = { name: 'zolder', min_pct: 15, capacity_kwh: 10, max_w: 4600, phase: 2, controlled: false };
+  const b = await open({ bevestigd: true, profiel: { ...PROFIEL, batteries: [eigen] }, wizard: { route: 'homey', accu: 'marstek-venus-e' } });
+  await b.klik('wiz.beginnen'); await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
+  assert.deepStrictEqual(b.server.saved[0].batteries, [eigen]);
+  assert.ok(!('hardware_min_pct' in b.server.saved[0]));
+});
+
+test('a connect screen that fails to load once does not lock the wizard', async () => {
+  const b = await open();
+  await totContract(b);
+  const goed = b.routes['GET /api/status'];
+  b.routes['GET /api/status'] = () => { throw new Error('offline'); };
+  await b.klik('wiz.opslaan');
+  assert.strictEqual(b.fout(), 'wiz.geen_antwoord');
+  b.routes['GET /api/status'] = goed;
+  await b.klik('wiz.opslaan');
+  assert.ok(b.tekst().includes('wiz.kop.verbinden'));
+});
+
+test('the old link that still reports is not taken for the new one', () => {
+  const b = browser();
+  for (const f of ['bridge-tools.js', 'start.js', 'wizard.js']) load(b, path.join(APP, 'static', f));
+  const regel = (link, route) => b.window.Wizard.controleRegels([{ id: 'script', staat: 'ok', ...(link ? { link } : {}) }], route)[0][1];
+  assert.deepStrictEqual([regel(null, 'bridge'), regel('bridge', 'bridge'), regel(null, 'homey'), regel('bridge', 'homey')], ['wacht', 'ok', 'ok', 'wacht']);
 });
 
 test('a double click does not skip a step', async () => {
