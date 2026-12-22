@@ -128,9 +128,9 @@ if [ -f .env ] || [ "$NEW" = 0 ]; then
     say "Do you use the bridge? From version 1.4.0 it needs the line COMPOSE_PROFILES=bridge in .env."
   fi
   if [ -n "$VERSION" ]; then
-    grep -v '^LAADPLANNER_VERSION=' .env > .env.new || true
-    printf 'LAADPLANNER_VERSION=%s\n' "$VERSION" >> .env.new
-    chmod 600 .env.new; mv .env.new .env
+    rm -f .env.new
+    ( umask 077; { grep -v '^LAADPLANNER_VERSION=' .env || true; printf 'LAADPLANNER_VERSION=%s\n' "$VERSION"; } > .env.new )
+    mv .env.new .env
   fi
 else
   PORT="${PORT:-8095}"

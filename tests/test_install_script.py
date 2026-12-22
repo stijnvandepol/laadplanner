@@ -72,6 +72,22 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(self.env(), {**before, 'LAADPLANNER_VERSION': '1.4.2'})
         self.assertEqual(stat.S_IMODE((self.home / 'site' / '.env').stat().st_mode), 0o600)
 
+    def test_changing_the_version_never_leaves_the_secrets_readable(self):
+        self.run_it()
+        (self.home / 'site' / '.setup-pending').unlink()
+        left = self.home / 'site' / '.env.new'  # from a run that was cut off
+        left.write_text('old=1\n', encoding='utf-8')
+        left.chmod(0o644)
+        tools = self.home / 'tools'
+        tools.mkdir()
+        (tools / 'chmod').write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')  # the mode must be right from the start
+        (tools / 'chmod').chmod(0o755)
+        out = self.run_it('--version', '1.4.1', PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(stat.S_IMODE((self.home / 'site' / '.env').stat().st_mode), 0o600)
+        self.assertNotIn('old', self.env())
+        self.assertFalse(left.exists())
+
     def test_a_compose_file_changed_by_hand_is_only_replaced_when_asked(self):
         self.run_it()
         compose = self.home / 'site' / 'docker-compose.yml'
