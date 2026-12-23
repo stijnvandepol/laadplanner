@@ -1,7 +1,7 @@
 # Writing a driver
 
 A driver is a small Python class that lets the [bridge](bridge.md) talk to one kind of device: read it, and for a
-battery also command it. The bridge has three built-in drivers (`marstek_udp`, `homewizard_p1`, `generic_http`). If
+battery also command it. The bridge has built-in drivers for Marstek, the common P1 meters and generic HTTP ([list](bridge.md#drivers)). If
 your device is none of those, and `generic_http` (a JSON answer on a URL, a command on a URL) does not fit, you can
 write your own in one file and drop it in a folder. No rebuild of the image is needed.
 
@@ -203,7 +203,7 @@ so that the rules look at wrong numbers. Therefore:
    direction is reversed, stop the bridge at once (`docker compose stop bridge`) and fix the sign in `read()` and
    `set_power()`.
 3. Do not use `set_power` to hold a value in a loop of your own, and do not start threads from a driver. The bridge
-   renews its commands every quarter.
+   renews its commands every minute.
 4. Never run the bridge and the Homey script on the same batteries.
 
 ## Known limits

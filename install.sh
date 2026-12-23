@@ -14,6 +14,7 @@
 #   --lat N --lon N    rough location, for the solar forecast (default: the middle of the Netherlands)
 #   --version X.Y.Z    pin a version, 1.4.0 or newer         (default: latest)
 #   --profile FILE     a settings export (JSON) to load, for example the same home profile for several sites
+#   --devices FILE     the meter and batteries for the bridge (JSON, see docs/deploy.md); needs --profile
 #   --replace-compose  replace a docker-compose.yml that was changed by hand or is from before 1.4.0 (kept as .bak)
 #   --yes              ask nothing
 #   --no-start         write the files, start nothing
@@ -21,7 +22,7 @@
 set -euo pipefail
 
 REPO="https://raw.githubusercontent.com/stijnvandepol/laadplanner"
-DIR=./laadplanner LINK="" PORT="" LAT="" LON="" VERSION="" PROFILE="" YES=0 START=1 REPLACE=0
+DIR=./laadplanner LINK="" PORT="" LAT="" LON="" VERSION="" PROFILE="" DEVICES="" YES=0 START=1 REPLACE=0
 PASSWORD="${LAADPLANNER_PASSWORD:-}"
 
 say() { printf '%s\n' "$*"; }
@@ -34,12 +35,12 @@ while [ $# -gt 0 ]; do
     --no-start) START=0; shift; continue ;;
     --replace-compose) REPLACE=1; shift; continue ;;
     --help|-h) usage; exit 0 ;;
-    --dir|--link|--port|--password|--lat|--lon|--version|--profile) [ $# -ge 2 ] || die "$1 needs a value" ;;
+    --dir|--link|--port|--password|--lat|--lon|--version|--profile|--devices) [ $# -ge 2 ] || die "$1 needs a value" ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
   case "$1" in
     --dir) DIR=$2 ;; --link) LINK=$2 ;; --port) PORT=$2 ;; --password) PASSWORD=$2 ;; --lat) LAT=$2 ;;
-    --lon) LON=$2 ;; --version) VERSION=$2 ;; --profile) PROFILE=$2 ;;
+    --lon) LON=$2 ;; --version) VERSION=$2 ;; --profile) PROFILE=$2 ;; --devices) DEVICES=$2 ;;
   esac
   shift 2
 done
@@ -56,6 +57,8 @@ if [ -n "$VERSION" ]; then
   [ "$major" -gt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -ge 4 ]; } || die "this script needs version 1.4.0 or newer"
 fi
 [ -z "$PROFILE" ] || [ -r "$PROFILE" ] || die "cannot read $PROFILE"
+[ -z "$DEVICES" ] || [ -r "$DEVICES" ] || die "cannot read $DEVICES"
+[ -z "$DEVICES" ] || [ -n "$PROFILE" ] || die "--devices needs --profile: the names of the batteries come from it"
 # .env and Compose give these characters a meaning of their own
 [[ "$PASSWORD" =~ ^[A-Za-z0-9._~@%+=:,/!-]*$ ]] || die "use only letters, digits and ._~@%+=:,/!- in the password"
 
@@ -87,6 +90,7 @@ fi
 
 mkdir -p "$DIR"; cd "$DIR"
 [ -z "$PROFILE" ] || case "$PROFILE" in /*) ;; *) PROFILE="$OLDPWD/$PROFILE" ;; esac
+[ -z "$DEVICES" ] || case "$DEVICES" in /*) ;; *) DEVICES="$OLDPWD/$DEVICES" ;; esac
 
 # ---------- docker-compose.yml ----------
 REF=main; [ -z "$VERSION" ] || REF="v$VERSION"
@@ -188,7 +192,12 @@ post() {
 # set up in the dashboard already (after --no-start, say)? Then it is an existing installation.
 if [ "$NEW" = 1 ]; then
   STATE="$(printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/wizard")" || die "cannot see whether this installation was set up already. It runs, and nothing is changed; run this again"
-  case "$STATE" in *'"bevestigd":true'*) NEW=0; say "This installation was set up already: its settings stay." ;; esac
+  case "$STATE" in *'"bevestigd":true'*)
+    # confirmed by the profile this script loaded itself in a run that then stopped at the devices: go on with those
+    if [ -n "$DEVICES" ] && grep -q profile .setup-pending && printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/bridge" | grep -q '"config":null'
+    then PROFILE=""; say "The profile was loaded before."
+    else NEW=0; say "This installation was set up already: its settings stay."; fi ;;
+  esac
 fi
 if [ "$NEW" = 1 ]; then   # the wizard starts with the link that was chosen here
   printf '{"route":"%s"}' "$LINK" > .post.tmp
@@ -200,8 +209,15 @@ if [ -n "$PROFILE" ]; then
     { printf '{"importeer":'; cat "$PROFILE"; printf '}'; } > .profile.tmp
     post /api/instellingen .profile.tmp || { rm -f .profile.tmp; die "the profile was refused; the rest runs. Run this again with a good file, or without --profile"; }
     rm -f .profile.tmp
+    echo profile > .setup-pending
     say "Profile loaded."
   else say "Existing installation: --profile is skipped, so your settings stay."; fi
+fi
+if [ -n "$DEVICES" ]; then
+  if [ "$NEW" = 1 ]; then
+    post /api/v1/bridge "$DEVICES" || die "the devices in $DEVICES were refused (a name or setting is wrong). The rest runs: correct the file and run this again, or fill them in on the tab Start"
+    say "Devices loaded: test each of them on the tab Start."
+  else say "Existing installation: --devices is skipped, so your devices stay."; fi
 fi
 
 rm -f .setup-pending

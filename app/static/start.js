@@ -123,7 +123,9 @@
         return el('label', { for: veld.id }, (label === eigen ? f.label : label) + (f.required ? ' *' : ''), veld);
       }));
       if (weg && select.value === weg) velden.replaceChildren(el('p', { className: 'bridge-fout', textContent: t(wegSoort + '_uitleg') }));
-      if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + select.value }));
+      if (d && !d.verified) velden.prepend(el('p', { className: 'kaart-sub bridge-ongetest', textContent: t('start.bridge_ongetest') + ': ' + BT.driverNaam(select.value, d) }));
+      const uitleg = 'bt.uitleg.' + select.value;   // what to switch on in the app of this device
+      if (d && !d.eigen && t(uitleg) !== uitleg) velden.prepend(el('p', { className: 'tekst', textContent: t(uitleg) }));
       tools = d ? BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
         hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) }) : null;
       gereedschap.replaceChildren(...(tools ? [tools] : []));

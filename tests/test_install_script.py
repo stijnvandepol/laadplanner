@@ -166,10 +166,12 @@ class InstallScript(unittest.TestCase):
         docker = f'#!/bin/sh\necho "docker $*" >> {log}\ncase "$*" in *pull*) exit {0 if pull_works else 1};; '
         docker += f'inspect*) cat {self.home}/created 2>/dev/null;; esac\n'
         (folder / 'docker').write_text(docker)
-        curl = f'#!/bin/sh\necho "curl $*" >> {log}\ncase "$*" in *@*) ;; '
-        curl += f'*/api/wizard) cat {self.home}/wizard || exit 28;; esac\n'
+        curl = f'#!/bin/sh\necho "curl $*" >> {log}\ncase "$*" in '
+        curl += f'*/api/v1/bridge) [ ! -f {self.home}/refuse ] || exit 22;; *@*) ;; '
+        curl += f'*/api/wizard) cat {self.home}/wizard || exit 28;; */api/bridge) cat {self.home}/bridge;; esac\n'
         (folder / 'curl').write_text(curl)
         (self.home / 'wizard').write_text('{"bevestigd":false}')
+        (self.home / 'bridge').write_text('{"config":null}')
         for name in ('docker', 'curl'):
             (folder / name).chmod(0o755)
         return log
@@ -181,7 +183,9 @@ class InstallScript(unittest.TestCase):
         env = {k: v for k, v in env.items() if k not in ('LAADPLANNER_PASSWORD', 'LAADPLANNER_NO_PULL')}
         env['PATH'] = f'{self.home / "bin"}:{env["PATH"]}'
         command = [BASH, str(ROOT / 'install.sh'), '--yes', '--dir', str(self.home / 'site'), '--link', 'bridge']
-        command += ['--profile', str(profile)]
+        devices = self.home / 'devices.json'
+        devices.write_text('{}', encoding='utf-8')
+        command += ['--profile', str(profile), '--devices', str(devices)]
         run = lambda: subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)  # noqa: E731
         self.fake_docker(pull_works=False)
         self.assertNotEqual(run().returncode, 0)
@@ -193,6 +197,7 @@ class InstallScript(unittest.TestCase):
         calls = log.read_text()
         self.assertIn('/api/wizard', calls)
         self.assertIn('/api/instellingen', calls)
+        self.assertLess(calls.index('/api/instellingen'), calls.index('/api/v1/bridge'))  # the names come first
         self.assertNotIn(first['DASHBOARD_WACHTWOORD'], calls)  # not visible in the list of processes
         self.assertIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
         self.assertFalse((self.home / 'site' / '.setup-pending').exists())
@@ -216,6 +221,31 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(run().returncode, 0)  # a third run is an update: settings stay
         self.assertNotIn('/api/instellingen', log.read_text())
 
+    def test_refused_devices_can_be_corrected_and_loaded_again(self):
+        for name in ('home.json', 'devices.json'):
+            (self.home / name).write_text('{}', encoding='utf-8')
+        log = self.fake_docker(pull_works=True)
+        env = {k: v for k, v in os.environ.items() if k != 'LAADPLANNER_PASSWORD'}
+        env |= {'LAADPLANNER_COMPOSE': str(ROOT / 'docker-compose.yml'), 'PATH': f'{self.home / "bin"}:{env["PATH"]}'}
+        command = [BASH, str(ROOT / 'install.sh'), '--yes', '--dir', str(self.home / 'site'), '--link', 'bridge']
+        command += ['--profile', str(self.home / 'home.json'), '--devices', str(self.home / 'devices.json')]
+        run = lambda: subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)  # noqa: E731
+        (self.home / 'refuse').touch()
+        self.assertIn('were refused', run().stderr)
+        (self.home / 'refuse').unlink()
+        (self.home / 'wizard').write_text('{"bevestigd":true}')  # by the profile that was loaded
+        log.unlink()
+        out = run()
+        self.assertIn('Devices loaded', out.stdout)
+        self.assertIn(self.env()['DASHBOARD_WACHTWOORD'], out.stdout)
+        self.assertNotIn('/api/instellingen', log.read_text())
+        # the same, but the owner filled in the devices meanwhile: those stay
+        (self.home / 'site' / '.setup-pending').write_text('profile\n')
+        (self.home / 'bridge').write_text('{"config":{"meter":null}}')
+        log.unlink()
+        self.assertIn('its settings stay', run().stdout)
+        self.assertNotIn('/api/v1/bridge', log.read_text())
+
     def test_refuses_what_it_cannot_use_and_writes_nothing(self):
         for bad in (
             ('--link', 'zigbee'),
@@ -226,6 +256,8 @@ class InstallScript(unittest.TestCase):
             ('--version', 'latest'),
             ('--version', '1.3.0'),
             ('--profile', '/does/not/exist'),
+            ('--profile', os.devnull, '--devices', '/does/not/exist'),
+            ('--devices', os.devnull),
             ('--password', 'a b$c'),
             ('--password', 'a\nBRIDGE_LIVE=1'),
             ('--what',),

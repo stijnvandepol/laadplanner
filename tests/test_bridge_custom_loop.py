@@ -136,7 +136,7 @@ class Rescan(Fixture):
         self.assertIn('unrelated', drivers.registry())
         self.assertIs(self.device(bridge, 'accu-1'), one)
         self.assertIs(self.device(bridge, 'accu-2'), two)
-        self.assertEqual(calls, ([], []))  # no hold
+        self.assertEqual(calls, ([0, 0], [0, 0]))  # only the refresh of every minute, no hold on top
 
     def test_live_battery_on_a_removed_driver_is_held_then_commanded_again_in_the_same_tick(self):
         bridge = self.bridge(live=True)

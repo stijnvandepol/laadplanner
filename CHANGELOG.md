@@ -15,11 +15,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `LAADPLANNER_VERSION` in `.env`; `BRIDGE_TOKEN` falls back to `DASHBOARD_TOKEN`.
 - **Choose what the AI gets**: per item on the Week tab, with a view of exactly what is sent. What is not shared is not
   adjusted by Claude either. Everything stays shared until you change it. `GET`/`POST /api/ai`, `GET /api/ai/voorbeeld`.
+- **More meters for the bridge:** Marstek CT003 and CT002 directly (`marstek_ct`), YouLess LS120, Shelly Pro 3EM and 3EM,
+  SlimmeLezer, and any reader that passes on the raw P1 telegram. The Start tab names devices instead of drivers and says
+  what to switch on. None of them has run on real hardware yet.
+- **More Marstek batteries in the wizard:** Venus E 2.0, A and D, with their extra modules.
+- `install.sh --devices FILE`: the meter and batteries of a site, filled in while rolling out.
 - Phase per battery (optional, 1 to 3), for the fuse check.
 - Issue templates for a new device and for a test report; `tests/tools/fake_home.py` imitates two Marsteks and a P1 meter.
 
 ### Changed
 - README as a short page with two quick starts; the rest moved to `docs/homey.md`, `docs/settings.md` and `docs/faq.md`.
+- **The bridge looks every minute instead of every quarter** when it runs live: AUTO follows the house, the fuse is
+  watched while charging, and a Marstek command is renewed (countdown 5 minutes instead of 16). Meant for Marstek firmware
+  150 or newer (158 on a Venus C or E 2.0).
 - The bridge measures as soon as the first batteries are saved instead of at the next quarter.
 
 ### Fixed

@@ -123,7 +123,8 @@ class Presets(unittest.TestCase):
             self.assertEqual(drivers.REGISTRY[p['bridge_driver']].ROLE, 'battery')
             self.assertTrue(p['bron'].startswith('https://'))
             for watt in p['vermogens'].values():
-                battery = {'name': 'accu-1', 'min_pct': p['min_pct'], 'capacity_kwh': p['capacity_kwh'], 'max_w': watt}
+                kwh = p['capacity_kwh'] * p.get('max_modules', 1)
+                battery = {'name': 'accu-1', 'min_pct': p['min_pct'], 'capacity_kwh': kwh, 'max_w': watt}
                 change = {'batteries': [battery], 'hardware_min_pct': p['hardware_min_pct']}
                 settings.checked_profile(settings.PlannerConfig(), change)
 
@@ -190,8 +191,11 @@ class Page(unittest.TestCase):
             keys |= {f'wiz.live.{route}_{i}' for i in (1, 2, 3)} | {f'wiz.c.link_{route}{x}' for x in ('', '_nee')}
         keys |= {f'wiz.c.{k}{x}' for k in ('meter', 'accu') for x in ('', '_nee')} | {'wiz.c.bron_nee'}
         keys |= {f'wiz.richting.{r}' for r in ('noord', 'oost', 'zuidoost', 'zuid', 'zuidwest', 'west')}
-        for name in ('marstek_udp', 'homewizard_p1'):
-            keys |= {f'bt.label.{name}.{f["key"]}' for f in drivers.REGISTRY[name].describe()}
+        for name, cls in drivers.REGISTRY.items():
+            keys |= {f'bt.driver.{name}'}
+            if name != 'generic_http':
+                keys |= {f'bt.uitleg.{name}'} | {f'bt.label.{name}.{f["key"]}' for f in cls.describe()}
+        keys |= {f'wiz.let_op.{p["let_op"]}' for p in api.accu_presets() if 'let_op' in p}
         for code in ('nl', 'en'):
             known = json.loads((STATIC / 'i18n' / f'{code}.json').read_text(encoding='utf-8'))
             self.assertEqual(sorted(keys - set(known)), [], code)

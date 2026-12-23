@@ -1,9 +1,16 @@
 """One cycle of the bridge: a port of sections 1 to 5 of homey/Accu-Uitvoerder.js.
 
+Between the quarters a live bridge refreshes every minute (``mode='status'`` without news from the container): it
+measures again and applies the last commands with the same safety rules. So AUTO follows the house of this minute, the
+fuse is watched while charging, and a command with a countdown is renewed. A failed reading leaves what runs alone
+for a moment (the meter
+one minute, a battery until its countdown ends), and the checks on a battery that does not do its job stay with the
+quarter step.
+
 ``run_cycle(mode='step')`` runs every quarter: measure every device (each on its own, a failure only makes its values
 None), ask the container (``/api/v1/stap``), fall back to the cached plan or AUTO when that fails, check the answer
 against the safety rules and command each battery on its own. ``mode='status'`` runs every minute: it only touches
-the devices when the container has new commands (strategy or override changed in the dashboard).
+the devices in trial when the container has new commands (strategy or override changed in the dashboard).
 
 Trial (``live=False``, or the dashboard's ``sturen: false``) measures, asks and decides but commands nothing and
 stores nothing a live cycle would (last actions, cached answer, reports), as the Homey script. Only a bridge started
@@ -38,6 +45,12 @@ FUSE_UNKNOWN_NOTE = ' (zekering onbekend)'
 FUSE_UNKNOWN_REPORT = 'zekering onbekend, laden gestopt'
 SOC_UNKNOWN_NOTE = ' (soc onbekend)'
 SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
+UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did last (its countdown is 5)
+UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
+FROZEN_W = 200  # a battery changed this much and the meter still says exactly the same: the meter stands still
+METER_FROZEN = 'de meter geeft steeds dezelfde waarde'
+BATTERY_KEYS = ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh')
+STEP_ONLY = ('silent', 'not_charging', 'not_delivering')
 
 
 class ConfigError(Exception):
@@ -189,6 +202,7 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list
             reporter.report(f'{name} niet op 0 W gezet ({why}): {_describe(e)}')
             continue
         held.append(name)
+        state.sent[name] = 0
         log.info('%s held at 0 W (%s)', name, why)
     return held
 
@@ -203,6 +217,7 @@ def run_cycle(
     quarter = quarter_of(now)
     steer_before = state.steer
     accus = drivers.get('accus') or {}
+    refresh, no_news = False, 'no change'
 
     def release_on_trial() -> None:
         # a live bridge that the dashboard just switched to trial leaves no battery on its last power
@@ -222,7 +237,9 @@ def run_cycle(
         try:
             changed = container.post('/api/v1/status', protocol.status_request(cycle.now, version, None))
         except Exception as e:  # noqa: BLE001 - the quarter step takes care of the fallback
-            return _log(f'Status: container not reachable ({_describe(e)}); the quarter step handles the fallback')
+            changed = {}
+            no_news = f'container not reachable ({_describe(e)}); the quarter step handles the fallback'
+            log.warning('Status: %s', no_news)
         if not isinstance(changed, dict):
             changed = {}
         if live and isinstance(changed.get('sturen'), bool):  # a status answer only sets the flag, never clears it
@@ -231,32 +248,62 @@ def run_cycle(
             if state.steer != steer_before:  # remembered at once, not only after the next step
                 release_on_trial()
                 _save(state)
-            return _log(f'Status {cycle.now.strftime("%H:%M")} UTC | no change')
+            refresh = live and state.steer is not False and state.orders is not None
+            if not refresh:
+                return _log(f'Status {cycle.now.strftime("%H:%M")} UTC | {no_news}')
+            batteries = [cfg for cfg in batteries if cfg.name in state.orders['names']]
+            problems = []  # reported by the step
 
     for text in problems:
         cycle.report(text)
 
     # ---------- 1. measure ----------
     meter, meter_error = _read(drivers.get('meter'), ('net_w', 'phases_a', 'import_kwh', 'export_kwh'))
+    solar = []
+    if not refresh:
+        for name, driver in (drivers.get('zon') or {}).items():
+            reading, error = _read(driver, ('w',))
+            if error:
+                log.warning('solar %s not read: %s', name, error)
+            solar.append({'naam': name, 'w': reading['w']})
+    measured, errors = [], {}
+    for cfg in batteries:
+        reading, error = _read(accus.get(cfg.name), BATTERY_KEYS)
+        if error:
+            errors[cfg.name] = error
+        measured.append((cfg, reading))
+    if not meter_error and _frozen(state, meter, measured):
+        meter, meter_error = dict.fromkeys(meter), METER_FROZEN
+    if meter_error and refresh and _missed(state, 'meter') < 2:
+        return _log(f'Refresh {cycle.now.strftime("%H:%M")} UTC | meter not read, what runs goes on: {meter_error}')
+    if not meter_error:
+        state.missed.pop('meter', None)
     if meter_error:
         cycle.report(f'meter niet uitgelezen: {meter_error}')
     phases = _phases(meter['phases_a'])
-    solar = []
-    for name, driver in (drivers.get('zon') or {}).items():
-        reading, error = _read(driver, ('w',))
-        if error:
-            log.warning('solar %s not read: %s', name, error)
-        solar.append({'naam': name, 'w': reading['w']})
     previous = {k: v for k, v in state.previous.items() if v in safety.ACTIONS}
-    measured = []
-    for cfg in batteries:
-        reading, error = _read(
-            (drivers.get('accus') or {}).get(cfg.name),
-            ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh'),
-        )
-        if error:
-            cycle.report(f'{cfg.name} niet uitgelezen: {error}')
-        measured.append((cfg, reading))
+    unread, power_now, uncertain = set(), {}, False  # power_now: what each battery is taken to do, for the sums
+    for cfg, reading in measured:
+        error, name = errors.get(cfg.name), cfg.name
+        power_now[name] = reading['w']
+        if not error:
+            state.missed.pop(name, None)
+            if reading['w'] is not None:
+                state.measured[name] = reading['w']
+            continue
+        if refresh:  # not commanded: its command ends by itself, and the quarter step holds it
+            log.warning('%s not read, not commanded this minute: %s', name, error)
+            unread.add(name)
+        else:
+            cycle.report(f'{name} niet uitgelezen: {error}')
+        if live and name in state.measured:
+            holds = getattr(accus.get(name), 'HOLDS_LAST_POWER', False)
+            if _missed(state, name) <= (UNREAD_HOLDS_MIN if holds else UNREAD_MIN):
+                # the most it may be delivering: that demand comes back on the phase when it stops
+                last = state.measured[name]
+                power_now[name], uncertain = min(last, state.sent.get(name, last)), True
+            else:  # its countdown ended
+                power_now[name] = 0
     measurement = {
         'meter': {
             'net_w': meter['net_w'],
@@ -284,7 +331,9 @@ def run_cycle(
     # ---------- 2. ask ----------
     names = [cfg.name for cfg in batteries]
     answer = None
-    if mode == 'status':
+    if refresh:
+        answer, source = state.orders['answer'], 'refresh'
+    elif mode == 'status':
         answer = {'opdrachten': changed['opdrachten'], 'plan': None}
         if isinstance(changed.get('sturen'), bool):
             answer['sturen'] = changed['sturen']
@@ -311,6 +360,8 @@ def run_cycle(
             tail = "accu's op AUTO (volgen het huis)" if answer['plan'] is None else 'verder met het bewaarde plan'
             cycle.report(f'container niet gebruikt ({cause}), {tail}')
 
+    if live and not refresh:
+        state.orders = {'names': names, 'answer': {'opdrachten': answer['opdrachten'], 'plan': answer.get('plan')}}
     release_on_trial()
     stale = [n for n in state.previous if n not in names]  # commanded before, not any more (e.g. no limits)
     if live and stale:
@@ -333,16 +384,28 @@ def run_cycle(
         net_w=meter['net_w'],
         phases_a=phases,
         batteries=[
-            (cfg, safety.BatteryNow(r['soc'], r['w'], r['temp'], r['silent_s']), previous.get(cfg.name))
+            (cfg, safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']), previous.get(cfg.name))
             for cfg, r in measured
         ],
         answer=answer,
         main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
         hold=frozenset(soc_unknown),
     )
+    if uncertain:
+        # What the unread battery does is a guess, and following the house is a sum with that guess in it. So the others
+        # may go on or do less, never more or the other way around: no battery charges or empties into another.
+        for i, c in enumerate(decision.commands):
+            sent = state.sent.get(c.name)
+            if c.action == 'AUTO' and c.kind == 'power' and sent is not None:
+                power = max(min(0, sent), min(max(0, sent), c.power_w))
+                if power != c.power_w:
+                    note = f' volgt het huis {-power} W, voorzichtig'
+                    decision.commands[i] = safety.Command(c.name, c.action, c.kind, power, note)
     for i, c in enumerate(decision.commands):  # stricter than the Homey script: never steer a battery blind
         if c.name in soc_unknown:
             decision.commands[i] = safety.Command(c.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE)
+            if c.name in unread:
+                continue
             decision.codes.append('soc_unknown')
             decision.reports.append(f'{c.name}: {SOC_UNKNOWN_REPORT}')
     if not any(p is not None for p in phases):  # stricter than the Homey script: never charge blind on the fuse
@@ -353,14 +416,18 @@ def run_cycle(
         if charging:
             decision.codes.append('fuse_unknown')
             decision.reports.append(FUSE_UNKNOWN_REPORT)
-    for text in decision.reports:
-        cycle.report(text)
+    for code, text in zip(decision.codes, decision.reports, strict=True):
+        if not (refresh and code in STEP_ONLY):  # a battery needs up to a minute to get up to power
+            cycle.report(text)
 
     # ---------- 4. execute: every battery on its own ----------
     commands = {c.name: c for c in decision.commands}
     done = []
     for cfg in batteries:
         command = commands.get(cfg.name)
+        if cfg.name in unread:
+            done.append(f'{cfg.name} not read')
+            continue
         if command is None:  # only a 'native' battery skips a step, and the bridge has none
             continue
         try:
@@ -368,6 +435,7 @@ def run_cycle(
                 raise DriverError(f'command {command.kind} is not available in the bridge')
             if cycle.live:
                 accus.get(cfg.name, _Broken('no driver')).set_power(command.power_w)
+                state.sent[cfg.name] = command.power_w
             previous[cfg.name] = command.action
             done.append(f'{cfg.name} {command.action}{command.note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
@@ -379,6 +447,31 @@ def run_cycle(
     _save(state)
     mode_text = 'LIVE' if cycle.live else 'PROEF, niets aangestuurd'
     return _log(f'Bridge {quarter} UTC | {mode_text} | {source} | {", ".join(done)}')
+
+
+def _frozen(state, meter: dict, measured: list) -> bool:
+    """True when the meter stands still: exactly the same figures while a battery changed by more than FROZEN_W.
+
+    The safety rules correct the meter for what the batteries do. With a meter that keeps an old value (a P1 cable that
+    came loose behind a reader that goes on answering) every round would count that power once more, up to full
+    power and past the fuse. The verdict stays until the meter gives something else, so a battery that is back at 0 W
+    does not start it all over again."""
+    figures = [meter['net_w'], meter['phases_a'], meter['import_kwh'], meter['export_kwh']]
+    powers = {cfg.name: r['w'] for cfg, r in measured if r['w'] is not None}
+    seen = state.meter_seen
+    if seen is None or seen['figures'] != figures:
+        state.meter_seen = {'figures': figures, 'powers': powers, 'frozen': False}
+        return False
+    for name, w in powers.items():
+        if abs(w - seen['powers'].setdefault(name, w)) > FROZEN_W:
+            seen['frozen'] = True
+    return seen['frozen']
+
+
+def _missed(state, device: str) -> int:
+    """One more minute in a row that this device could not be read."""
+    state.missed[device] = state.missed.get(device, 0) + 1
+    return state.missed[device]
 
 
 def _log(summary: str) -> str:

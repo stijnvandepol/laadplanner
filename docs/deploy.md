@@ -63,12 +63,32 @@ LAADPLANNER_PASSWORD='<a password for this site>' bash install.sh --yes \
 Leave the password out and the script makes one and shows it. Every site gets its own token. `--link homey` for a home
 with Homey. After this the wizard is waiting with the profile filled in; what is left is connecting the devices.
 
+Do you know the addresses already? Give the devices along with `--devices devices.json`. The names are those in the
+profile; drivers and settings are in [`bridge.md`](bridge.md#drivers).
+
+```json
+{
+  "meter": {"driver": "marstek_ct", "settings": {"host": "192.168.1.30"}},
+  "accus": [
+    {"naam": "accu-1", "driver": "marstek_udp", "settings": {"host": "192.168.1.31"}},
+    {"naam": "accu-2", "driver": "marstek_udp", "settings": {"host": "192.168.1.32"}}
+  ]
+}
+```
+
+| Meter at this site | `driver` |
+|---|---|
+| Marstek CT003 or CT002 | `marstek_ct` |
+| HomeWizard P1, Smartstuff dongle | `homewizard_p1` |
+| YouLess LS120, Shelly (Pro) 3EM, SlimmeLezer | `youless`, `shelly_em`, `esphome_p1` |
+| Another P1 reader | `p1_telegram` with `"address": "192.168.1.30:23"` |
+
 **Checklist on site**
 
 - [ ] The machine and the batteries are in the same network (no guest network or separate VLAN) and have fixed addresses.
-- [ ] Marstek app: firmware noted, Local API on, port 30000, the right power (800 W on a normal socket).
+- [ ] Marstek app: firmware updated and noted, Local API on, port 30000, the right power (800 W on a normal socket).
 - [ ] No other program controls the battery: Homey app, Home Assistant, a schedule in the Marstek app.
-- [ ] P1 meter: local API on, and it shows a current per phase. Without that there is no charging from the grid.
+- [ ] Meter: local API on (not needed for a CT003), and it shows a current per phase. Without that there is no charging from the grid.
 - [ ] Meter cupboard: main fuse filled in (also 16 or 20 A). The phase of each battery only if it is certain: a wrong phase
       takes away the protection of the busy one.
 - [ ] *Test dit apparaat* gives the same level and power as the app, for every device.

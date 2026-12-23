@@ -159,7 +159,9 @@ class FakeMarstek:
 
 class RegistryTest(unittest.TestCase):
     def test_registry_and_defaults(self):
-        self.assertEqual(set(drivers.REGISTRY), {'generic_http', 'homewizard_p1', 'marstek_udp'})
+        meters = {'esphome_p1', 'homewizard_p1', 'marstek_ct', 'p1_telegram', 'shelly_em', 'youless'}
+        self.assertEqual(set(drivers.REGISTRY), {'generic_http', 'marstek_udp'} | meters)
+        self.assertEqual({n for n, c in drivers.REGISTRY.items() if c.ROLE == 'meter'}, meters)
         for cls in drivers.REGISTRY.values():
             self.assertFalse(cls.TESTED)
             for f in cls.describe():
@@ -294,7 +296,7 @@ class MarstekTest(unittest.TestCase):
         sent = [r['params']['config'] for r in fake.requests if r['method'] == 'ES.SetMode']
         self.assertEqual([c['mode'] for c in sent], ['Passive'] * 3)
         self.assertEqual([c['passive_cfg']['power'] for c in sent], [1200, -1200, 0])
-        self.assertTrue(all(c['passive_cfg']['cd_time'] == COMMAND_SECONDS == 960 for c in sent))
+        self.assertTrue(all(c['passive_cfg']['cd_time'] == COMMAND_SECONDS == 300 for c in sent))
 
     def fake(self, *args, **kwargs):
         fake = FakeMarstek(*args, **kwargs)
@@ -382,13 +384,67 @@ class MarstekTest(unittest.TestCase):
             self.patch(RESEND_S=0.1, SOURCE_PORT=s.getsockname()[1])
             self.driver(self.fake('lossy')).set_power(0)
 
+    def replies(self, **results):
+        """A driver whose battery answers these results; a method that is not named stays silent."""
+        d = make('marstek_udp', {'host': '192.0.2.1'})
+        asked = []
+
+        def call(method, params):
+            asked.append(method)
+            if method not in results:
+                raise DriverError('no answer')
+            return results[method]
+
+        d._call = call
+        return d, asked
+
+    def test_the_mode_is_read_when_the_status_stays_silent(self):
+        d, _ = self.replies(**{'ES.GetMode': {'mode': 'Passive', 'bat_soc': 61, 'ongrid_power': -298}})
+        self.assertEqual({k: d.read()[k] for k in ('soc', 'w', 'temp')}, {'soc': 61, 'w': 298, 'temp': None})
+
+    def test_a_status_of_only_zeros_is_no_reading(self):
+        zeros = {'bat_soc': 0, 'ongrid_power': 0, 'offgrid_power': 0}
+        mode = {'bat_soc': 61, 'ongrid_power': 0}
+        self.assertEqual(self.replies(**{'ES.GetStatus': zeros, 'ES.GetMode': mode})[0].read()['soc'], 61)
+        with self.assertRaisesRegex(DriverError, 'only zeros'):
+            self.replies(**{'ES.GetStatus': zeros, 'ES.GetMode': zeros})[0].read()
+
+    def test_solar_on_the_battery_itself_does_not_count_as_charging_from_the_house(self):
+        # Venus A or D: the panels give 900 W, 300 W of it goes to the house
+        es = {'bat_soc': 50, 'bat_power': 600, 'pv_power': 900, 'ongrid_power': 300}
+        self.assertEqual(self.replies(**{'ES.GetStatus': es})[0].read()['w'], -300)
+        self.assertEqual(self.replies(**{'ES.GetStatus': es | {'pv_power': 0}})[0].read()['w'], 600)
+
+    def test_the_temperature_is_not_asked_every_minute(self):
+        d, asked = self.replies(**{'ES.GetStatus': {'bat_soc': 50}, 'Bat.GetStatus': {'bat_temp': 19}})
+        self.assertEqual([d.read()['temp'] for _ in range(3)], [19] * 3)
+        self.assertEqual(asked.count('Bat.GetStatus'), 1)
+        d._temp = (d._temp[0] - drivers.marstek_udp.TEMP_S - 1, 19)
+        d.read()
+        self.assertEqual(asked.count('Bat.GetStatus'), 2)
+
+    def test_old_firmware_is_pointed_out(self):
+        old = drivers.marstek_udp._old_firmware
+        for device, ver, want in (
+            ('VenusE 3.0', 148, True),
+            ('VNSE3-0', 1476, True),
+            ('VenusE 3.0', '150', False),
+            ('VenusE', 156, True),
+            ('VenusE', 1581, False),
+            ('VNSD-0', 151, False),
+            ('VenusE', 'x', False),
+        ):
+            with self.subTest(device=device, ver=ver):
+                self.assertIs(old(device, ver), want)
+
     def test_silence_points_at_the_local_api(self):
         fake = self.fake('silent')
         self.patch(RESEND_S=0.1)
         with unittest_timeout(0.3), self.assertRaises(DriverError) as ctx:
             self.driver(fake).read()
         self.assertIn('Local API', str(ctx.exception))
-        self.assertEqual(len(fake.requests), 2)  # one resend, not more
+        # one resend each, not more: the status, and the mode that some firmware answers when the status does not
+        self.assertEqual([r['method'] for r in fake.requests], ['ES.GetStatus'] * 2 + ['ES.GetMode'] * 2)
 
     def test_other_source_is_ignored(self):
         fake = FakeMarstek('other_source')

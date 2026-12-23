@@ -30,12 +30,13 @@ UDP connection.
 [`deploy.md`](deploy.md).
 
 **Does it work with a Venus E 2.0?** Not known. Its owners report that it only keeps a passive command that is renewed
-every 20 to 30 seconds, and the links renew every quarter. Expect that it may stop halfway a quarter; try it on trial
+every 20 to 30 seconds, the Homey script renews every quarter and the bridge every
+minute. Expect that with Homey it may stop halfway a quarter; try it on trial
 and report what you see. The 3.0 keeps a command for the full 16 minutes.
 
 **Do I need Homey?** No, but Homey is the tested route. Without it you run the bridge next to the container
-([`docs/bridge.md`](bridge.md)); it talks to a Marstek Venus (local UDP API), a HomeWizard P1 meter or any device
-with a simple JSON API. Those drivers have not been run on real devices yet, so start in trial and report what you
+([`docs/bridge.md`](bridge.md)); it talks to a Marstek Venus (local UDP API), the common P1 meters (Marstek
+CT003, HomeWizard, YouLess, Shelly, SlimmeLezer, a raw P1 telegram) or any device with a simple JSON API. Those drivers have not been run on real devices yet, so start in trial and report what you
 see in an issue. Another device? Write a driver: [`docs/drivers.md`](drivers.md).
 
 **Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
