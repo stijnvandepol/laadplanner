@@ -5,14 +5,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-- A release that failed is also finished when the battery was removed or replaced in the meantime, and after a restart
-  in trial. A battery that keeps its power and cannot be read is told to stop. A power from Homey that is too old no
-  longer counts as 0 W.
-
-### Changed
-- **Charts on one scale**: on the tab Nu price, battery level and consumption share one time axis (last 12 hours
-  measured, then the plan); on the tab Dag consumption and solar share one kW axis.
+## [1.4.0] - 2026-12-23
 
 ### Added
 - **Installation wizard** on the tab Start, by itself on an installation that was never connected: link, batteries, home,
@@ -37,6 +30,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Issue templates for a new device and for a test report; `tests/tools/fake_home.py` imitates two Marsteks and a P1 meter.
 
 ### Changed
+- **Charts on one scale**: on the tab Nu price, battery level and consumption share one time axis (last 12 hours
+  measured, then the plan); on the tab Dag consumption and solar share one kW axis.
 - README as a short page with two quick starts; the rest moved to `docs/homey.md`, `docs/settings.md` and `docs/faq.md`.
 - **The bridge looks every minute instead of every quarter** when it runs live: AUTO follows the house, the fuse is
   watched while charging, and a Marstek command is renewed (countdown 5 minutes instead of 16). Meant for Marstek firmware
@@ -44,6 +39,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The bridge measures as soon as the first batteries are saved instead of at the next quarter.
 
 ### Fixed
+- A release that failed is also finished when the battery was removed or replaced in the meantime, and after a restart
+  in trial. A battery that keeps its power and cannot be read is told to stop. A power from Homey that is too old no
+  longer counts as 0 W.
 - **Fuse with several batteries (Homey script and bridge).** Each battery got all the room left on the busiest phase, so two
   on the same phase could together go past the main fuse. They now share it; with the phase filled in each uses its own.
   A battery that stops delivering, or goes over to charging, counts the demand it was hiding, also for the others. **Homey users: copy the script
