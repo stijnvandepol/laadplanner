@@ -120,3 +120,9 @@ A change that cannot be additive gets a new `v`.
 is the user's own), `proef` (steering is off) and `kan_wijzigen`.
 `POST /api/wizard` (password and `X-Laadplanner: 1`) changes `stap`, `route`, `accu` or `klaar`. The first call on an
 installation that was never connected sets `sturen` to `false`: it starts on trial.
+
+## Search jobs with settings (bridge)
+
+A search job (`soort: "zoek"`) of a driver whose catalogue entry has `zoek_met` carries those settings, typed in the form
+or restored from the saved device under the same rule as for a test. `vult` names the setting the chosen result fills
+(default `host`). Both keys are new and optional.

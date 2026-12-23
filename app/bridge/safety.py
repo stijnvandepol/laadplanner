@@ -42,6 +42,7 @@ class BatteryNow:
     w: float | None  # + = charging
     temp: float | None
     silent_s: float | None
+    sum_w: float | None = None  # a guess for an unknown w: for the house sum only, never for the fuse
 
 
 @dataclass(frozen=True)
@@ -146,11 +147,17 @@ def decide(
             cfg.min_pct > HARDWARE_MIN_PCT
             and now.soc is not None
             and now.soc <= cfg.min_pct
-            and (action == 'ONTLADEN' or (action == 'AUTO' and demand_w > 0))
+            and (
+                action == 'ONTLADEN'
+                # a battery's own zero on the meter hides what the house takes: the meter minus the batteries tells
+                or (action == 'AUTO' and (demand_w > 0 or (cfg.method == 'native' and (house_w or 0) > 0)))
+            )
         )
 
     # follow the house: what the house needs now = the meter minus what the batteries do (+ = charging)
-    house_w = None if net_w is None else net_w - sum((now.w or 0) for _, now, _ in batteries)
+    house_w = (
+        None if net_w is None else net_w - sum((now.sum_w if now.w is None else now.w) or 0 for _, now, _ in batteries)
+    )
     followers: list[tuple[BatteryCfg, BatteryNow]] = []
     if house_w is not None:
         for cfg, now, _ in batteries:

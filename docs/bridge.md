@@ -95,6 +95,11 @@ minute, and while the container is down the stored copy is used.
 | `shelly_em` | meter | Shelly Pro 3EM or the first Shelly 3EM, with clamps on the main supply | **no** |
 | `esphome_p1` | meter | SlimmeLezer(+) with its web page on | **no** |
 | `p1_telegram` | meter | Any reader that passes on the raw P1 telegram, over TCP or HTTP | **no** |
+| `homey_meter`, `homey_solar`, `homey_battery` | meter, solar, battery | Devices of a Homey Pro, over its local Web API | **no** |
+| `sessy` | battery | Sessy, over the local API of its dongle | **no** |
+| `zendure` | battery | Zendure SolarFlow, over zenSDK | **no** |
+| `indevolt` | battery | Indevolt SolidFlex / PowerFlex, over its local HTTP API | **no** |
+| `anker_solix` | battery | Anker SOLIX Solarbank Max (AC) and XE, over Modbus TCP | **no** |
 | `generic_http` | meter, solar or battery | Any device with a simple JSON-over-HTTP API | **no** |
 | your own file | meter, solar or battery | Whatever you write, see [`drivers.md`](drivers.md) | never (custom drivers are not verified) |
 
@@ -111,6 +116,12 @@ Settings per driver (the same keys the Start tab asks for):
 | `marstek_ct` | `host` (required), `port` (default 12345) |
 | `homewizard_p1`, `youless`, `shelly_em`, `esphome_p1` | `host` (required; address or name, no path) |
 | `p1_telegram` | `address` (required): `192.0.2.10:23` for a stream, or the URL of the telegram |
+| `homey_meter`, `homey_solar` | `host`, `api_key`, `device` (the id; use *Zoek apparaten*) |
+| `homey_battery` | as above, plus `eigen_regeling` (`ja`) and `eigen_stand` (default `device`) |
+| `sessy` | `host`, `user`, `password` (printed on the dongle), `eigen_regeling` |
+| `zendure` | `host` |
+| `indevolt` | `host`, `port` (default 8080) |
+| `anker_solix` | `host`, `port` (default 502), `unit` (default 1), `eigen_regeling` |
 | `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url` (may hold `{watt}`), `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
 
 ### Your own driver (custom drivers)
@@ -175,6 +186,36 @@ says the device did not answer in time. The panel *Eigen drivers* (*Custom drive
 - The temperature comes from a second call (`Bat.GetStatus`). When that call fails the temperature is unknown and
   **the cold stop (no charging below 1 degree) cannot apply**; nothing is reported for it. In frost, watch the
   temperature in the log.
+
+## Devices from Homey
+
+A Homey Pro serves its devices over a local Web API. Make a key at my.homey.app, *Settings* → *API Keys*, with the rights to
+view devices, and to control them for a battery. Choose a Homey driver, fill in address and key, press *Zoek apparaten*
+and pick the device. The key is stored like a password and only ever sent to the address it was typed for.
+
+- **Steering** needs an app that gives the battery `target_power` (Homey 12.13 or newer). The search says for each battery
+  whether it can be controlled or only read. The Marstek apps do not offer it: use `marstek_udp` or the Homey script.
+- **Old values.** Homey goes on showing the last value of a device whose app has stopped. A device marked unavailable is
+  not read, a meter without a new power value for three minutes is refused, and an old battery power that is not zero
+  counts as unknown. Whether that is enough was not tested on a Homey: watch a new setup for a few days on trial.
+- **One boss.** Homey Energy and other apps can set `target_power` too. Let only one of them.
+
+## Batteries without a countdown
+
+A Marstek stops by itself when its command is not renewed. Sessy, Zendure, Indevolt, Anker, a Homey battery and
+`generic_http` do not: **when the bridge or the machine stops without notice they keep their last power** (until they are
+full or empty). On a normal stop, on *trial* and when a battery is removed the bridge releases them: Sessy, Anker and a
+Homey battery go back to their own regulation, the others are told 0 W. Sessy's own description says the setpoint drops
+to 0 when the Sessy loses its network; that does not help when only the bridge stops. Only batteries that the bridge has
+actually commanded are released, and a release that fails is tried again every minute, also in trial, after a restart
+and when the battery has since been removed or set up differently. A removed battery that stays out of reach is given up
+after 24 hours, with a report; check that one yourself. A battery without a countdown that cannot be
+read is told to hold, at once while it charges and otherwise after the second minute.
+
+With `eigen_regeling` on, *Auto* is left to the battery's own zero on the meter (that needs the maker's own meter). It
+reacts faster than the bridge can, and the bridge then does not limit what it charges from your solar surplus.
+
+## The meters
 
 ### Marstek CT003 and CT002 (`marstek_ct`)
 
@@ -268,8 +309,8 @@ The bridge applies the same rules as the Homey script, and they always win over 
 follows the house, charging makes room for the oven, and a command with a countdown is renewed. When the meter misses one
 minute, what runs goes on; from the second minute charging from the grid stops. A meter that keeps giving exactly the same
 figures while a battery changes counts as a meter that cannot be read, until it gives something else: with old figures
-the fuse check would be worthless. A battery that misses a minute is left alone until its countdown ends or it answers
-again, and meanwhile the others may do less but not more. The plan itself still changes every quarter.
+the fuse check would be worthless. A battery with a countdown that misses a minute is left alone until it ends or the
+battery answers again (one without: see above), and meanwhile the others may do less but not more. The plan itself still changes every quarter.
 
 Stricter than the Homey script:
 

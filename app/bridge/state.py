@@ -1,11 +1,12 @@
 """The bridge state file: what must survive a restart.
 
 ``previous`` is the last action per battery (for the "not delivering" check), ``cache`` the last step answer with its
-receive time (for the fallback), ``config`` the last device configuration fetched from the container, ``steer`` the
-last ``sturen`` flag of the dashboard (None = not set), ``reported`` the reports already shown with their time in ms
-(each text at most once per 6 hours) and ``last_report`` the most recent report ``{'t', 'text'}``. The file is
-written atomically (temp file in the same directory, then ``os.replace``) and may hold device passwords, so it is
-created with mode 0600. A missing or corrupt file gives an empty state, never an exception.
+receive time (for the fallback), ``config`` the last device configuration fetched from the container, ``releasing`` the
+batteries that still have to be released and ``orphans`` the same for devices that left the configuration (their
+items), ``steer`` the last ``sturen`` flag of the dashboard (None = not set), ``reported`` the reports already shown
+with their time in ms (each text at most once per 6 hours) and ``last_report`` the most recent report
+``{'t', 'text'}``. The file is written atomically (temp file in the same directory, then ``os.replace``) and may hold
+device passwords, so it is created with mode 0600. A missing or corrupt file gives an empty state, never an exception.
 """
 
 from __future__ import annotations
@@ -27,10 +28,13 @@ class State:
         self.steer: bool | None = None
         self.reported: dict[str, int] = {}
         self.last_report: dict | None = None
+        self.releasing: set[str] = set()  # batteries that still have to be released, tried again every minute
+        self.orphans: list[dict] = []  # devices that left the configuration and are not released yet: their items
         # not in the file: a restarted bridge begins with a step
         self.orders: dict | None = None  # {'names': [...], 'answer': {...}}: what the refresh every minute applies
         self.sent: dict[str, int] = {}  # battery -> the power it was told last
         self.measured: dict[str, float] = {}  # battery -> the power that was read last
+        self.native: set[str] = set()  # batteries handed to their own zero on the meter
         self.missed: dict[str, int] = {}  # device -> minutes in a row it could not be read
         self.meter_seen: dict | None = None  # the last different meter reading, see runner._frozen
 
@@ -41,6 +45,8 @@ class State:
         self.steer = None
         self.reported = {}
         self.last_report = None
+        self.releasing = set()
+        self.orphans = []
 
     def load(self) -> None:
         self._reset()
@@ -52,7 +58,8 @@ class State:
         if not isinstance(data, dict):
             return
         previous = data.get('previous')
-        if isinstance(previous, dict):
+        # a file without 'releasing' is from an older bridge, which did not forget what it had let go of
+        if isinstance(previous, dict) and 'releasing' in data:
             self.previous = {k: v for k, v in previous.items() if isinstance(k, str) and v in ACTIONS}
         cache = data.get('cache')
         if (
@@ -74,6 +81,12 @@ class State:
                 for k, v in reported.items()
                 if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
             }
+        releasing = data.get('releasing')
+        if isinstance(releasing, list):
+            self.releasing = {x for x in releasing if isinstance(x, str)}
+        orphans = data.get('orphans')
+        if isinstance(orphans, list):
+            self.orphans = [x for x in orphans if isinstance(x, dict) and isinstance(x.get('naam'), str)]
         last = data.get('last_report')
         if isinstance(last, dict) and isinstance(last.get('t'), str) and isinstance(last.get('text'), str):
             self.last_report = {'t': last['t'], 'text': last['text']}
@@ -87,6 +100,8 @@ class State:
             'steer': self.steer,
             'reported': self.reported,
             'last_report': self.last_report,
+            'releasing': sorted(self.releasing),
+            'orphans': self.orphans,
         }
         fd, tmp = tempfile.mkstemp(dir=directory, prefix='.bridge-state-', suffix='.tmp')
         try:

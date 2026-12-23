@@ -112,7 +112,7 @@ class MarstekCt(Driver):
         ]
 
     @classmethod
-    def discover(cls) -> list[dict]:
+    def discover(cls, settings: dict | None = None) -> list[dict]:
         """Asks the whole network once per type, a few times. Whether every meter hears a broadcast is not known; the
         address can always be typed."""
         found: dict[str, dict] = {}

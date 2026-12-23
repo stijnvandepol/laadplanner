@@ -292,5 +292,29 @@ class Http(unittest.TestCase):
             self.assertEqual(bridge['config']['accus'][0]['settings']['secret'], 'pw')
 
 
+class SearchWithSettings(unittest.TestCase):
+    """A Homey search needs the address and key; a saved key only goes along to the saved device."""
+
+    STORED = {'meter': {'driver': 'homey_meter', 'settings': {'host': 'h', 'api_key': 'geheim', 'device': 'abcdefgh'}}}
+
+    def ask(self, settings, stored=None):
+        payload = {'soort': 'zoek', 'driver': 'homey_meter', 'slot': 'meter', 'settings': settings}
+        return bridgeconf.job_request(payload, stored)
+
+    def test_only_what_the_search_needs_goes_along_and_is_hidden_from_the_result(self):
+        job = self.ask({'host': 'h', 'api_key': 'geheim'})
+        self.assertEqual((job['settings'], job['verberg']), ({'host': 'h', 'api_key': 'geheim'}, ['geheim']))
+
+    def test_the_saved_key(self):
+        job = self.ask({'host': 'h', 'api_key': '***', 'device': 'abcdefgh'}, self.STORED)
+        self.assertEqual(job['settings']['api_key'], 'geheim')
+        with self.assertRaisesRegex(bridgeconf.Invalid, 'opnieuw'):  # never to another address
+            self.ask({'host': 'elders', 'api_key': '***', 'device': 'abcdefgh'}, self.STORED)
+
+    def test_missing_settings(self):
+        with self.assertRaisesRegex(bridgeconf.Invalid, 'API key'):
+            self.ask({'host': 'h'})
+
+
 if __name__ == '__main__':
     unittest.main()

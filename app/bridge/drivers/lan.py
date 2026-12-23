@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
+import urllib.request
 
 from . import OPENER, TIMEOUT_S, DriverError, number
 
@@ -76,3 +78,30 @@ def phases_of(net_w, amps, watts) -> list[float | None]:
     if number(net_w) is not None and abs(net_w) > SILENT_W and not any(out):
         return [None, None, None]
     return out
+
+
+def request_json(url: str, body=None, method: str | None = None, headers: dict | None = None, hint: str = ''):
+    """One JSON request to a device. ``body`` is sent as JSON; an empty answer gives None."""
+    data = None if body is None else json.dumps(body).encode()
+    head = {'Accept': 'application/json', **(headers or {})}
+    if data is not None:
+        head['Content-Type'] = 'application/json'
+    request = urllib.request.Request(url, data=data, headers=head, method=method)
+    try:
+        with OPENER.open(request, timeout=TIMEOUT_S) as resp:
+            raw = resp.read(8_000_000)
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        extra = f' ({hint})' if code in (401, 403) and hint else ''
+        raise DriverError(f'device answered with HTTP {code}{extra}') from exc
+    except ValueError as exc:  # its text may hold a header, and so a key
+        raise DriverError('device not reachable: the address or a setting is not valid') from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise DriverError(f'device not reachable: {exc}') from exc
+    if not raw.strip():
+        return None
+    try:
+        return json.loads(raw.decode('utf-8'))
+    except (ValueError, RecursionError) as exc:
+        raise DriverError('device did not answer with JSON') from exc

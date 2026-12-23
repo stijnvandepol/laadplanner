@@ -160,13 +160,16 @@ class FakeMarstek:
 class RegistryTest(unittest.TestCase):
     def test_registry_and_defaults(self):
         meters = {'esphome_p1', 'homewizard_p1', 'marstek_ct', 'p1_telegram', 'shelly_em', 'youless'}
-        self.assertEqual(set(drivers.REGISTRY), {'generic_http', 'marstek_udp'} | meters)
+        meters |= {'homey_meter'}
+        batteries = {'anker_solix', 'homey_battery', 'indevolt', 'marstek_udp', 'sessy', 'zendure'}
+        self.assertEqual(set(drivers.REGISTRY), {'generic_http', 'homey_solar'} | batteries | meters)
         self.assertEqual({n for n, c in drivers.REGISTRY.items() if c.ROLE == 'meter'}, meters)
+        self.assertEqual({n for n, c in drivers.REGISTRY.items() if c.ROLE == 'battery'}, batteries | {'generic_http'})
         for cls in drivers.REGISTRY.values():
             self.assertFalse(cls.TESTED)
             for f in cls.describe():
                 self.assertEqual(set(f), {'key', 'label', 'kind', 'default', 'required'})
-                self.assertIn(f['kind'], ('text', 'number', 'password'))
+                self.assertIn(f['kind'], ('text', 'number', 'password', 'bool'))
         self.assertEqual(drivers.REGISTRY['homewizard_p1'].ROLE, 'meter')
         self.assertEqual(drivers.REGISTRY['marstek_udp'].ROLE, 'battery')
 

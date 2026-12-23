@@ -138,12 +138,13 @@ def _test(cls: type[Driver], job: dict, hidden: list[str]) -> dict:
     return {'ok': True, 'lezing': reading, 'ms': int((time.monotonic() - started) * 1000)}
 
 
-def _search(cls: type[Driver]) -> dict:
+def _search(cls: type[Driver], settings: dict) -> dict:
     started = time.monotonic()
     try:
-        found = _call(cls, lambda: clean_found(cls.discover()))
+        needs = getattr(cls, 'SEARCH_SETTINGS', ())
+        found = _call(cls, lambda: clean_found(cls.discover(dict(settings)) if needs else cls.discover()))
     except Exception as e:  # noqa: BLE001
-        return _fail(_error_text(e)[:MAX_ERROR])
+        return _fail(_redact(_error_text(e), _hidden_values(cls, settings)))
     if found is None:
         return _fail('this driver cannot search for devices')
     return {'ok': True, 'gevonden': found, 'ms': int((time.monotonic() - started) * 1000)}
@@ -160,7 +161,8 @@ def run(job, registry: dict) -> dict:
         if cls is None:
             return _fail(f'unknown driver: {str(name)[:40]}')
         if kind == 'zoek':
-            return _search(cls)
+            settings = job.get('settings')
+            return _search(cls, settings if isinstance(settings, dict) else {})
         if kind != 'test':
             return _fail('unknown job')
         settings = job.get('settings')

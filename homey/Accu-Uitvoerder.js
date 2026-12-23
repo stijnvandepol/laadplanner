@@ -275,7 +275,7 @@ const done = [];
 const reserveOf = b => Math.max(b.min, HARDWARE_MIN_PCT);
 const requestedAction = b => { const o = answer.opdrachten.find(x => x && x.naam === b.name) || {}; return ACTIONS.includes(o.actie) ? o.actie : 'AUTO'; };
 // a battery with a reserve above the hardware minimum is not discharged below it
-const blockedByReserve = (b, action) => b.min > HARDWARE_MIN_PCT && b.now.soc != null && b.now.soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && demandW > 0));
+const blockedByReserve = (b, action) => b.min > HARDWARE_MIN_PCT && b.now.soc != null && b.now.soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && (demandW > 0 || (b.method === 'native' && (houseW || 0) > 0))));
 
 // follow the house: what the house needs now = the meter minus what the batteries do (+ = charging); + = demand
 const houseW = netW == null ? null : netW - BATTERIES.reduce((sum, b) => sum + (b.now.w || 0), 0);

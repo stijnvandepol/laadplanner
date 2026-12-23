@@ -92,7 +92,7 @@ class MarstekUdp(Driver):
         ]
 
     @classmethod
-    def discover(cls) -> list[dict]:
+    def discover(cls, settings: dict | None = None) -> list[dict]:
         """Marstek batteries on the local network: a UDP broadcast of ``Marstek.GetDevice`` to port 30000, repeated
         every RESEND_S, replies collected for DISCOVER_S seconds (at most MAX_FOUND batteries). Per reply: the source
         address of the datagram as host (a different ``result.ip`` is shown in info), ``device``, ``ver`` and
