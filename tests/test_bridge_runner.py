@@ -1022,6 +1022,7 @@ class HoldsLastPower(Base):
         self.assertIs(self.fresh_state().steer, False)  # a restart now still knows it
 
     def test_a_trial_bridge_never_commands(self):
+        self.state.previous = {}
         self.cycle(FakeContainer({'/api/v1/stap': answer(sturen=False)}), live=False)
         self.assertEqual(self.b1.powers, [])
         bridge = entry.Bridge(
@@ -1088,6 +1089,79 @@ class HoldsLastPower(Base):
         self.b1.release = cannot
         held = runner.hold_batteries({'accu-1': self.b1}, ['accu-1'], self.state, NOW, 'bridge stopt')
         self.assertEqual((held, self.b1.powers, self.state.releasing), (['accu-1'], [0], set()))
+
+    def bridge(self, fake, state=None, live=True):
+        state = state or self.state
+        return entry.Bridge(fake, state, live=live, version='9.9', make_drivers=self.make)
+
+    def make(self, config):
+        names = [a['naam'] for a in config['config']['accus']] if config else []
+        all_of = self.drivers()
+        return {**all_of, 'accus': {n: all_of['accus'].get(n, self.b2) for n in names}}
+
+    def remove_while_unreachable(self, live=True):
+        self.state.config = bridge_config()
+        self.state.previous = {'accu-1': 'LADEN'}
+        self.b1.power_error = DriverError('no answer')
+        smaller = bridge_config()
+        smaller['config']['accus'] = smaller['config']['accus'][1:]
+        fake = FakeContainer({'/api/v1/bridge': smaller, '/api/v1/stap': answer()})
+        bridge = self.bridge(fake, live=live)
+        patch = unittest.mock.patch.object(runner, '_build', lambda item: self.b1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        bridge.tick(NOW)
+        return bridge
+
+    def test_a_removed_battery_that_could_not_be_released_is_tried_again(self):
+        bridge = self.remove_while_unreachable()
+        self.assertEqual([o['naam'] for o in self.fresh_state().orphans], ['accu-1'])  # also after a restart
+        self.b1.power_error = None
+        bridge.tick(NOW + timedelta(minutes=1))
+        self.assertEqual((self.b1.powers, self.state.orphans, self.state.releasing), ([0], [], set()))
+
+    def test_a_release_that_waits_is_finished_after_a_restart_in_trial(self):
+        self.state.previous, self.state.releasing = {'accu-1': 'LADEN'}, {'accu-1'}
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
+        self.assertEqual((self.b1.powers, self.state.releasing), ([0], set()))
+
+    def test_a_trial_start_after_a_crash_releases_what_was_commanded(self):
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False, now=NOW + timedelta(minutes=15))
+        self.assertEqual((self.b1.powers, self.b2.powers), ([0], []))
+
+    def test_a_state_of_an_older_bridge_releases_nothing(self):
+        Path(self.path).write_text(json.dumps({'previous': {'accu-1': 'LADEN'}}), encoding='utf-8')
+        self.assertEqual(self.fresh_state().previous, {})
+
+    def test_an_unread_battery_that_charges_is_told_to_stop_at_the_refresh(self):
+        self.state.previous = {}
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.b1.error = DriverError('no answer')
+        self.cycle(FakeContainer({'/api/v1/status': {'opdrachten': None}}), mode='status')
+        self.cycle(FakeContainer({'/api/v1/status': {'opdrachten': None}}), mode='status')
+        self.assertEqual(self.b1.powers, [2000, 0])
+
+    def test_a_power_that_is_too_old_counts_as_what_the_battery_was_told(self):
+        auto = answer(opdrachten=[{'naam': n, 'actie': 'AUTO', 'vermogen_w': 0} for n in NAMES])
+        self.meter.reading = meter(net_w=800)  # accu-1 takes it all
+        self.state.previous, self.state.sent = {'accu-1': 'LADEN'}, {'accu-1': 800}
+        self.b1.reading = battery(60, None)
+        self.cycle(FakeContainer({'/api/v1/stap': auto}))
+        self.assertEqual(self.b2.powers, [0])  # it does not discharge into the other one
+
+    def test_a_battery_that_changed_driver_is_commanded_again(self):
+        self.state.config = bridge_config()
+        self.state.sent, self.state.previous = {'accu-1': 2000}, {'accu-1': 'LADEN'}
+        other = bridge_config()
+        other['config']['accus'][0]['settings'] = {'host': 'x'}
+        self.b1.HOLDS_LAST_POWER = False
+        bridge = self.bridge(FakeContainer())
+        bridge.drivers = bridge.make_drivers(self.state.config)
+        bridge._built_config, bridge._built_for = self.state.config, 'before'
+        self.state.config = other
+        bridge._ensure_drivers(NOW)
+        self.assertEqual((self.state.sent, self.state.previous), ({}, {}))
 
     def test_compose_gives_the_holds_time_to_run(self):
         root = Path(__file__).resolve().parent.parent

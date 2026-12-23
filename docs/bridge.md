@@ -207,7 +207,10 @@ A Marstek stops by itself when its command is not renewed. Sessy, Zendure, Indev
 full or empty). On a normal stop, on *trial* and when a battery is removed the bridge releases them: Sessy, Anker and a
 Homey battery go back to their own regulation, the others are told 0 W. Sessy's own description says the setpoint drops
 to 0 when the Sessy loses its network; that does not help when only the bridge stops. Only batteries that the bridge has
-actually commanded are released, and a release that fails is tried again every minute.
+actually commanded are released, and a release that fails is tried again every minute, also in trial, after a restart
+and when the battery has since been removed or set up differently. A removed battery that is really gone is reported
+until it answers once; deleting the state file (`BRIDGE_STATE`) ends that. A battery without a countdown that cannot be
+read is told to hold, at once while it charges and otherwise after the second minute.
 
 With `eigen_regeling` on, *Auto* is left to the battery's own zero on the meter (that needs the maker's own meter). It
 reacts faster than the bridge can, and the bridge then does not limit what it charges from your solar surplus.
@@ -306,8 +309,8 @@ The bridge applies the same rules as the Homey script, and they always win over 
 follows the house, charging makes room for the oven, and a command with a countdown is renewed. When the meter misses one
 minute, what runs goes on; from the second minute charging from the grid stops. A meter that keeps giving exactly the same
 figures while a battery changes counts as a meter that cannot be read, until it gives something else: with old figures
-the fuse check would be worthless. A battery that misses a minute is left alone until its countdown ends or it answers
-again, and meanwhile the others may do less but not more. The plan itself still changes every quarter.
+the fuse check would be worthless. A battery with a countdown that misses a minute is left alone until it ends or the
+battery answers again (one without: see above), and meanwhile the others may do less but not more. The plan itself still changes every quarter.
 
 Stricter than the Homey script:
 

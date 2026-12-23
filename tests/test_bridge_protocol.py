@@ -185,7 +185,12 @@ class StateFile(unittest.TestCase):
     def test_wrong_field_types_are_dropped(self):
         Path(self.path).write_text(
             json.dumps(
-                {'previous': {'a': 'LADEN', 'b': 'zzz', 'c': 5}, 'cache': {'t_ms': 'x', 'answer': {}}, 'config': []}
+                {
+                    'previous': {'a': 'LADEN', 'b': 'zzz', 'c': 5},
+                    'releasing': [],
+                    'cache': {'t_ms': 'x', 'answer': {}},
+                    'config': [],
+                }
             )
         )
         state = State(self.path)
