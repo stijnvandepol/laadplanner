@@ -32,7 +32,8 @@
     const pr = d.profiel || {};
     const past = q => (pr.batteries || []).length > 0 && pr.batteries.every(b => capaciteiten(q).includes(b.capacity_kwh));
     // a stored profile only counts as a known battery when every capacity fits it
-    const p = (wiz.bevestigd ? [preset(wiz.accus, wiz.accu), ...(wiz.accus || [])].find(q => q && past(q)) : (wiz.accus || [])[0]) || null;
+    const p = (wiz.bevestigd ? // a kind with modules fits many capacities: only when it was chosen before
+      [preset(wiz.accus, wiz.accu), ...(wiz.accus || []).filter(q => !q.max_modules)].find(q => q && past(q)) : (wiz.accus || [])[0]) || null;
     const accus = wiz.bevestigd ? (pr.batteries || []).slice().sort((x, y) => x.name.localeCompare(y.name)).map(b => ({ ...b })) : metAantal([], 1, p);
     const bron = pr.price_source;
     return {
@@ -46,7 +47,7 @@
   // another kind of battery was chosen: its figures for all of them (a normal socket until the user says otherwise)
   function metModel(accus, p) {
     if (!p) return accus;
-    return accus.map(b => ({ ...b, capacity_kwh: capaciteiten(p).includes(b.capacity_kwh) ? b.capacity_kwh : p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : p.vermogens.stopcontact }));
+    return accus.map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : p.vermogens.stopcontact }));
   }
   // the answers as a profile for POST /api/instellingen
   function profielVan(x, presets, bronnen) {

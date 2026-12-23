@@ -45,7 +45,11 @@ FUSE_UNKNOWN_NOTE = ' (zekering onbekend)'
 FUSE_UNKNOWN_REPORT = 'zekering onbekend, laden gestopt'
 SOC_UNKNOWN_NOTE = ' (soc onbekend)'
 SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
-UNREAD_MIN = 4  # minutes an unread battery is taken to do what it was told last (its countdown is 5)
+UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did last (its countdown is 5)
+UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
+FROZEN_W = 200  # a battery changed this much and the meter still says exactly the same: the meter stands still
+METER_FROZEN = 'de meter geeft steeds dezelfde waarde'
+BATTERY_KEYS = ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh')
 STEP_ONLY = ('silent', 'not_charging', 'not_delivering')
 
 
@@ -198,6 +202,7 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list
             reporter.report(f'{name} niet op 0 W gezet ({why}): {_describe(e)}')
             continue
         held.append(name)
+        state.sent[name] = 0
         log.info('%s held at 0 W (%s)', name, why)
     return held
 
@@ -254,6 +259,21 @@ def run_cycle(
 
     # ---------- 1. measure ----------
     meter, meter_error = _read(drivers.get('meter'), ('net_w', 'phases_a', 'import_kwh', 'export_kwh'))
+    solar = []
+    if not refresh:
+        for name, driver in (drivers.get('zon') or {}).items():
+            reading, error = _read(driver, ('w',))
+            if error:
+                log.warning('solar %s not read: %s', name, error)
+            solar.append({'naam': name, 'w': reading['w']})
+    measured, errors = [], {}
+    for cfg in batteries:
+        reading, error = _read(accus.get(cfg.name), BATTERY_KEYS)
+        if error:
+            errors[cfg.name] = error
+        measured.append((cfg, reading))
+    if not meter_error and _frozen(state, meter, measured):
+        meter, meter_error = dict.fromkeys(meter), METER_FROZEN
     if meter_error and refresh and _missed(state, 'meter') < 2:
         return _log(f'Refresh {cycle.now.strftime("%H:%M")} UTC | meter not read, what runs goes on: {meter_error}')
     if not meter_error:
@@ -261,30 +281,29 @@ def run_cycle(
     if meter_error:
         cycle.report(f'meter niet uitgelezen: {meter_error}')
     phases = _phases(meter['phases_a'])
-    solar = []
-    for name, driver in (drivers.get('zon') or {}).items():
-        reading, error = _read(driver, ('w',))
-        if error:
-            log.warning('solar %s not read: %s', name, error)
-        solar.append({'naam': name, 'w': reading['w']})
     previous = {k: v for k, v in state.previous.items() if v in safety.ACTIONS}
-    measured, unread = [], set()
-    for cfg in batteries:
-        reading, error = _read(
-            (drivers.get('accus') or {}).get(cfg.name),
-            ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh'),
-        )
-        if error and refresh:  # its command ends by itself; the quarter step decides when it stays away
-            log.warning('%s not read, not commanded this minute: %s', cfg.name, error)
-            unread.add(cfg.name)
-            # for the sum of the house and the fuse: it still does what it was told, until its countdown ends
-            if _missed(state, cfg.name) <= UNREAD_MIN:
-                reading['w'] = state.sent.get(cfg.name)
-        elif error:
-            cycle.report(f'{cfg.name} niet uitgelezen: {error}')
+    unread, power_now, uncertain = set(), {}, False  # power_now: what each battery is taken to do, for the sums
+    for cfg, reading in measured:
+        error, name = errors.get(cfg.name), cfg.name
+        power_now[name] = reading['w']
         if not error:
-            state.missed.pop(cfg.name, None)
-        measured.append((cfg, reading))
+            state.missed.pop(name, None)
+            if reading['w'] is not None:
+                state.measured[name] = reading['w']
+            continue
+        if refresh:  # not commanded: its command ends by itself, and the quarter step holds it
+            log.warning('%s not read, not commanded this minute: %s', name, error)
+            unread.add(name)
+        else:
+            cycle.report(f'{name} niet uitgelezen: {error}')
+        if live and name in state.measured:
+            holds = getattr(accus.get(name), 'HOLDS_LAST_POWER', False)
+            if _missed(state, name) <= (UNREAD_HOLDS_MIN if holds else UNREAD_MIN):
+                # the most it may be delivering: that demand comes back on the phase when it stops
+                last = state.measured[name]
+                power_now[name], uncertain = min(last, state.sent.get(name, last)), True
+            else:  # its countdown ended
+                power_now[name] = 0
     measurement = {
         'meter': {
             'net_w': meter['net_w'],
@@ -365,13 +384,23 @@ def run_cycle(
         net_w=meter['net_w'],
         phases_a=phases,
         batteries=[
-            (cfg, safety.BatteryNow(r['soc'], r['w'], r['temp'], r['silent_s']), previous.get(cfg.name))
+            (cfg, safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']), previous.get(cfg.name))
             for cfg, r in measured
         ],
         answer=answer,
         main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
         hold=frozenset(soc_unknown),
     )
+    if uncertain:
+        # What the unread battery does is a guess, and following the house is a sum with that guess in it. So the others
+        # may go on or do less, never more or the other way around: no battery charges or empties into another.
+        for i, c in enumerate(decision.commands):
+            sent = state.sent.get(c.name)
+            if c.action == 'AUTO' and c.kind == 'power' and sent is not None:
+                power = max(min(0, sent), min(max(0, sent), c.power_w))
+                if power != c.power_w:
+                    note = f' volgt het huis {-power} W, voorzichtig'
+                    decision.commands[i] = safety.Command(c.name, c.action, c.kind, power, note)
     for i, c in enumerate(decision.commands):  # stricter than the Homey script: never steer a battery blind
         if c.name in soc_unknown:
             decision.commands[i] = safety.Command(c.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE)
@@ -418,6 +447,25 @@ def run_cycle(
     _save(state)
     mode_text = 'LIVE' if cycle.live else 'PROEF, niets aangestuurd'
     return _log(f'Bridge {quarter} UTC | {mode_text} | {source} | {", ".join(done)}')
+
+
+def _frozen(state, meter: dict, measured: list) -> bool:
+    """True when the meter stands still: exactly the same figures while a battery changed by more than FROZEN_W.
+
+    The safety rules correct the meter for what the batteries do. With a meter that keeps an old value (a P1 cable that
+    came loose behind a reader that goes on answering) every round would count that power once more, up to full
+    power and past the fuse. The verdict stays until the meter gives something else, so a battery that is back at 0 W
+    does not start it all over again."""
+    figures = [meter['net_w'], meter['phases_a'], meter['import_kwh'], meter['export_kwh']]
+    powers = {cfg.name: r['w'] for cfg, r in measured if r['w'] is not None}
+    seen = state.meter_seen
+    if seen is None or seen['figures'] != figures:
+        state.meter_seen = {'figures': figures, 'powers': powers, 'frozen': False}
+        return False
+    for name, w in powers.items():
+        if abs(w - seen['powers'].setdefault(name, w)) > FROZEN_W:
+            seen['frozen'] = True
+    return seen['frozen']
 
 
 def _missed(state, device: str) -> int:

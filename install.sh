@@ -192,7 +192,12 @@ post() {
 # set up in the dashboard already (after --no-start, say)? Then it is an existing installation.
 if [ "$NEW" = 1 ]; then
   STATE="$(printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/wizard")" || die "cannot see whether this installation was set up already. It runs, and nothing is changed; run this again"
-  case "$STATE" in *'"bevestigd":true'*) NEW=0; say "This installation was set up already: its settings stay." ;; esac
+  case "$STATE" in *'"bevestigd":true'*)
+    # confirmed by the profile this script loaded itself in a run that then stopped at the devices: go on with those
+    if [ -n "$DEVICES" ] && grep -q profile .setup-pending && printf 'user = "x:%s"\n' "$PASSWORD" | curl -fsS -m 20 -K - "$URL/api/bridge" | grep -q '"config":null'
+    then PROFILE=""; say "The profile was loaded before."
+    else NEW=0; say "This installation was set up already: its settings stay."; fi ;;
+  esac
 fi
 if [ "$NEW" = 1 ]; then   # the wizard starts with the link that was chosen here
   printf '{"route":"%s"}' "$LINK" > .post.tmp
@@ -204,12 +209,13 @@ if [ -n "$PROFILE" ]; then
     { printf '{"importeer":'; cat "$PROFILE"; printf '}'; } > .profile.tmp
     post /api/instellingen .profile.tmp || { rm -f .profile.tmp; die "the profile was refused; the rest runs. Run this again with a good file, or without --profile"; }
     rm -f .profile.tmp
+    echo profile > .setup-pending
     say "Profile loaded."
   else say "Existing installation: --profile is skipped, so your settings stay."; fi
 fi
 if [ -n "$DEVICES" ]; then
   if [ "$NEW" = 1 ]; then
-    post /api/v1/bridge "$DEVICES" || die "the devices in $DEVICES were refused (a name or setting is wrong). The rest runs: fill them in on the tab Start"
+    post /api/v1/bridge "$DEVICES" || die "the devices in $DEVICES were refused (a name or setting is wrong). The rest runs: correct the file and run this again, or fill them in on the tab Start"
     say "Devices loaded: test each of them on the tab Start."
   else say "Existing installation: --devices is skipped, so your devices stay."; fi
 fi

@@ -402,6 +402,13 @@ class MarstekTest(unittest.TestCase):
         d, _ = self.replies(**{'ES.GetMode': {'mode': 'Passive', 'bat_soc': 61, 'ongrid_power': -298}})
         self.assertEqual({k: d.read()[k] for k in ('soc', 'w', 'temp')}, {'soc': 61, 'w': 298, 'temp': None})
 
+    def test_a_status_of_only_zeros_is_no_reading(self):
+        zeros = {'bat_soc': 0, 'ongrid_power': 0, 'offgrid_power': 0}
+        mode = {'bat_soc': 61, 'ongrid_power': 0}
+        self.assertEqual(self.replies(**{'ES.GetStatus': zeros, 'ES.GetMode': mode})[0].read()['soc'], 61)
+        with self.assertRaisesRegex(DriverError, 'only zeros'):
+            self.replies(**{'ES.GetStatus': zeros, 'ES.GetMode': zeros})[0].read()
+
     def test_solar_on_the_battery_itself_does_not_count_as_charging_from_the_house(self):
         # Venus A or D: the panels give 900 W, 300 W of it goes to the house
         es = {'bat_soc': 50, 'bat_power': 600, 'pv_power': 900, 'ongrid_power': 300}

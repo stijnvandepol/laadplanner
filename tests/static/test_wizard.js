@@ -130,7 +130,9 @@ test('a battery with modules: the capacity is a choice, and it comes back', asyn
   await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
   assert.deepStrictEqual(b.server.saved[0].batteries.map(x => [x.capacity_kwh, x.max_w]), [[6.36, 1200]]);
   const W = b.window.Wizard, d = { profiel: { ...PROFIEL, batteries: [{ name: 'accu-1', capacity_kwh: 6.36 }] } };
-  assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS }, d).model, 'marstek-venus-a');
+  assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS, accu: 'marstek-venus-a' }, d).model, 'marstek-venus-a');
+  assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS }, d).model, 'anders');   // not guessed
+  assert.strictEqual(W.metModel([{ capacity_kwh: 5.12, max_w: 800 }], PRESETS.find(p => p.id === 'marstek-venus-d'))[0].capacity_kwh, 2.56);
   // two kinds with the same capacity: what was chosen before
   d.profiel.batteries[0].capacity_kwh = 5.12;
   assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS, accu: 'marstek-venus-e2' }, d).model, 'marstek-venus-e2');

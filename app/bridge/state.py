@@ -30,7 +30,9 @@ class State:
         # not in the file: a restarted bridge begins with a step
         self.orders: dict | None = None  # {'names': [...], 'answer': {...}}: what the refresh every minute applies
         self.sent: dict[str, int] = {}  # battery -> the power it was told last
+        self.measured: dict[str, float] = {}  # battery -> the power that was read last
         self.missed: dict[str, int] = {}  # device -> minutes in a row it could not be read
+        self.meter_seen: dict | None = None  # the last different meter reading, see runner._frozen
 
     def _reset(self) -> None:
         self.previous = {}

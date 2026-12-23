@@ -189,6 +189,11 @@ class MarstekUdp(Driver):
                 es = self._call('ES.GetMode', {'id': 0})
             except DriverError:
                 raise exc from None
+        if not es.get('bat_soc') and not _battery_power(es):
+            # seen on a Venus A: a status of only zeros while the mode had the real figures; the level is never really 0
+            es = self._call('ES.GetMode', {'id': 0})
+            if not es.get('bat_soc'):
+                raise DriverError('battery gave only zeros')
         temp = self._temperature()
         # some firmware leaves the counters at 0: that is unknown, not a reading
         grid_in = number(es.get('total_grid_input_energy')) or None

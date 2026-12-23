@@ -19,7 +19,7 @@ from . import Driver, DriverError, field
 from .lan import fetch, phases_of, total
 
 TELEGRAM_S = 11.0  # an older meter sends one every 10 seconds
-STALE_S = 600
+STALE_S = 120  # the meter's clock is set by the grid operator
 MAX_BYTES = 200_000
 VALUE = re.compile(r'^\d-\d:(\d+\.\d+\.\d+)(?:\.255)?\((\d+(?:\.\d+)?)\*(kWh|kW|Wh|W|A)\)', re.M)
 TIME = re.compile(r'^0-0:1\.0\.0(?:\.255)?\((\d{12})([SW])\)', re.M)

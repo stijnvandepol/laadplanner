@@ -84,7 +84,7 @@ def reading(fields: list[str]) -> dict:
     except ValueError as exc:
         raise DriverError('meter gave an answer that cannot be read') from exc
     used, returned = (sum(counters[:2]), sum(counters[2:])) if counters else (0, 0)
-    if fields[0] == 'HME-3' and not used:  # a CT003 without the P1 cable: zeros are not a house that uses nothing
+    if fields[0] == 'HME-3' and not used:  # counters at zero: it has not read the smart meter (yet)
         raise DriverError('the CT003 gives no meter figures: is it connected to the P1 port?')
     return {
         'net_w': net_w,

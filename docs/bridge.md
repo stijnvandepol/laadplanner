@@ -185,7 +185,7 @@ find it; else take the address from the Marstek app or your router.
 - Marstek does not publish this protocol. The driver follows the description made by the
   [AstraMeter](https://github.com/tomquist/AstraMeter/blob/main/docs/ct002-ct003-protocol.md) project.
 - The meter gives power per phase, not current. The bridge works the current out from the power, a little on the high side.
-- A CT003 whose P1 cable is loose gives zeros. That is refused, not taken as a house that uses nothing.
+- A CT003 with its counters still at zero has not read your smart meter: that is refused.
 - A CT003 serves nine readers at a time, the bridge included.
 - Not used on purpose: the reading of the meter that the battery passes on (`EM.GetStatus`). It was seen going on with the
   last value when the meter was gone, and the fuse check cannot be built on that.
@@ -196,7 +196,7 @@ find it; else take the address from the Marstek app or your router.
 - **Shelly** (`shelly_em`): a Pro 3EM on the three-phase profile, or a first 3EM; login switched off.
 - **SlimmeLezer** (`esphome_p1`): works when its web page opens in your browser.
 - **Raw telegram** (`p1_telegram`): a P1 cable shared with ser2net, a P1-to-network converter, or a dongle that shows the
-  telegram on a page. The checksum is checked, and a telegram older than ten minutes is refused. An encrypted telegram
+  telegram on a page. The checksum is checked, and a telegram older than two minutes is refused. An encrypted telegram
   (Luxembourg) cannot be read.
 - **A meter with only a total** works, but without a current per phase there is no charging from the grid.
 
@@ -266,8 +266,10 @@ The bridge applies the same rules as the Homey script, and they always win over 
 
 **Every minute.** A live bridge measures again every minute and applies the last commands to the new figures: AUTO
 follows the house, charging makes room for the oven, and a command with a countdown is renewed. When the meter misses one
-minute, what runs goes on; from the second minute charging from the grid stops. A battery that misses a minute is left
-alone until its countdown ends or it answers again. The plan itself still changes every quarter.
+minute, what runs goes on; from the second minute charging from the grid stops. A meter that keeps giving exactly the same
+figures while a battery changes counts as a meter that cannot be read, until it gives something else: with old figures
+the fuse check would be worthless. A battery that misses a minute is left alone until its countdown ends or it answers
+again, and meanwhile the others may do less but not more. The plan itself still changes every quarter.
 
 Stricter than the Homey script:
 

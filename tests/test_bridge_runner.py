@@ -540,6 +540,74 @@ class Status(Base):
         self.assertEqual((self.b1.powers, self.b2.powers), ([], [-450]))  # never the one battery into the other
         self.assertFalse([line for line in self.logs.lines if 'soc onbekend' in line])
 
+    def minutes(self, count):
+        """The batteries do what they are told; the meter keeps what it says now. The power of accu-1 per minute."""
+        out = []
+        for _ in range(count):
+            for b in (self.b1, self.b2):
+                if b.powers:
+                    b.reading = battery(60, b.powers[-1])
+            self.quiet()
+            for b in (self.b1, self.b2):  # nothing sent: it goes on
+                b.powers = b.powers or [b.reading['w']]
+            out.append(self.b1.powers[-1])
+        return out
+
+    def test_a_meter_that_stands_still_never_ramps_past_the_fuse(self):
+        orders = [{'naam': 'accu-1', 'actie': 'LADEN', 'vermogen_w': 2500}, {'naam': 'accu-2', 'actie': 'VASTHOUDEN'}]
+        self.meter.reading = meter(5000, (20, 5, 5))
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.assertEqual(self.b1.powers, [550])  # 22.5 A - 20 A
+        self.assertEqual(self.minutes(6), [550, 0, 0, 0, 0, 0])
+        self.assertTrue([line for line in self.logs.lines if 'steeds dezelfde waarde' in line])
+        self.meter.reading = meter(3000, (12, 5, 5))  # it lives again
+        self.assertEqual(self.minutes(1), [2400])
+
+    def test_a_meter_that_stands_still_while_following_the_house(self):
+        orders = [{'naam': 'accu-1', 'actie': 'AUTO'}, {'naam': 'accu-2', 'actie': 'VASTHOUDEN'}]
+        for net, first in ((-500, 500), (500, -450)):
+            with self.subTest(net):
+                self.b1.powers.clear()
+                self.state.meter_seen = None
+                self.b1.reading = self.b2.reading = battery(60, 0)
+                self.meter.reading = meter(net)
+                self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+                self.assertEqual(self.b1.powers, [first])
+                self.assertEqual(self.minutes(4), [first, 0, 0, 0])
+
+    def test_no_battery_feeds_another_when_one_cannot_be_read(self):
+        # told to charge but full, so it takes nothing; then it misses a reading, on a refresh and on a step
+        orders = [{'naam': 'accu-1', 'actie': 'LADEN', 'vermogen_w': 2000}, {'naam': 'accu-2', 'actie': 'AUTO'}]
+        step = FakeContainer({'/api/v1/stap': answer(opdrachten=orders)})
+        self.b1.reading = battery(100, 0)
+        self.cycle(step)
+        self.assertEqual(self.b2.powers, [-450])
+        self.b2.reading = battery(60, -450)
+        self.meter.reading = meter(51)
+        self.b1.error = DriverError('no answer')
+        self.quiet()
+        self.assertEqual(self.b2.powers, [-450])
+        self.b2.powers.clear()
+        self.b1.reading = battery(60, 2000)
+        self.b1.error = None
+        self.meter.reading = meter(2050)
+        self.quiet()  # it charges now
+        self.b1.error = DriverError('no answer')
+        self.b2.powers.clear()
+        self.meter.reading = meter(2052)
+        self.cycle(step)  # the step holds it and does not let the other one feed it
+        self.assertEqual((self.b1.powers[-1], self.b2.powers), (0, [-450]))
+
+    def test_a_battery_that_stays_away_does_not_stop_the_other_for_ever(self):
+        orders = [{'naam': n, 'actie': 'AUTO'} for n in NAMES]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.b1.error = DriverError('no answer')
+        self.b2.reading = battery(60, -225)
+        for i in range(5):
+            self.meter.reading = meter(1000 + i)
+            self.quiet()
+        self.assertEqual(self.b2.powers, [-553])  # its half of the house (1229 W) again, more than the 450 W before
+
     def test_no_refresh_in_trial_or_before_the_first_step(self):
         self.quiet()
         self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
