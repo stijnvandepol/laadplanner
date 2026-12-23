@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A release that failed is also finished when the battery was removed or replaced in the meantime, and after a restart
+  in trial. A battery that keeps its power and cannot be read is told to stop. A power from Homey that is too old no
+  longer counts as 0 W.
+
 ### Changed
 - **Charts on one scale**: on the tab Nu price, battery level and consumption share one time axis (last 12 hours
   measured, then the plan); on the tab Dag consumption and solar share one kW axis.

@@ -49,6 +49,8 @@ SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
 UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did last (its countdown is 5)
 UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
 FROZEN_W = 200  # a battery changed this much and the meter still says exactly the same: the meter stands still
+ORPHAN_MS = 24 * 3600 * 1000  # how long a device that left the configuration is still tried
+ORPHAN_TRIES = 30  # and at least this often: time the bridge was off does not count as trying
 METER_FROZEN = 'de meter geeft steeds dezelfde waarde'
 BATTERY_KEYS = ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh')
 STEP_ONLY = ('silent', 'not_charging', 'not_delivering')
@@ -67,6 +69,8 @@ def _describe(e: Exception) -> str:
 
 class _Broken(Driver):
     """Stands in for a device whose driver could not be built: every call fails with the reason."""
+
+    HOLDS_LAST_POWER = True  # not known: a pending release of it must not be taken as done
 
     def __init__(self, reason: str):
         super().__init__({})
@@ -191,11 +195,27 @@ def save_state(state) -> None:
 _save = save_state
 
 
-def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list[str]:
+def _let_go(driver: Driver) -> tuple[bool, str | None]:
+    """Release one battery, else tell it 0 W. (whether it was let go of, what went wrong on the way)"""
+    try:
+        driver.release()
+        return True, None
+    except Exception as e:  # noqa: BLE001 - whatever the driver raises
+        error = _describe(e)
+    try:
+        driver.set_power(0)
+    except Exception:  # noqa: BLE001
+        return False, error
+    return True, error
+
+
+def hold_batteries(drivers: dict, names, state, now: datetime, why: str, items: dict | None = None) -> list[str]:
     """Release each named battery whose driver keeps its last power (``HOLDS_LAST_POWER``): back to its own control
     when it has one, else 0 W. Only batteries this bridge has commanded (``state.previous``, or still waiting to be
-    released). When the hand back fails it is told 0 W; when that fails too it is tried again every minute
-    (``state.releasing``). A failure is reported, never raised. Returns the names that were released."""
+    released). When the hand back fails it is told 0 W; when that fails too it is tried again every minute:
+    through the same device (``state.releasing``), or, for a device that leaves the configuration (``items``: its
+    configuration item per name), through a driver built from that item (``state.orphans``). A failure is reported,
+    never raised. Returns the names that were released."""
     reporter = _Cycle(state, now, True)
     held = []
     for name in names:
@@ -204,24 +224,49 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list
             continue
         if name not in state.previous and name not in state.releasing:
             continue
-        try:
-            driver.release()
-        except Exception as e:  # noqa: BLE001 - one battery failing does not stop the others
-            error = _describe(e)
-            try:
-                driver.set_power(0)
-            except Exception:  # noqa: BLE001
+        ok, error = _let_go(driver)
+        if not ok:
+            reporter.report(f'{name} niet op 0 W gezet ({why}): {error}')
+            item = (items or {}).get(name)
+            if item is None:
                 state.releasing.add(name)
-                reporter.report(f'{name} niet op 0 W gezet ({why}): {error}')
                 continue
-            reporter.report(f'{name} niet teruggegeven aan zichzelf, op 0 W gezet ({why}): {error}')
-        held.append(name)
+            if not any({**x, 'sinds': 0, 'pogingen': 0} == {**item, 'sinds': 0, 'pogingen': 0} for x in state.orphans):
+                state.orphans.append({**item, 'sinds': _ms(now)})
+        else:
+            if error:
+                reporter.report(f'{name} niet teruggegeven aan zichzelf, op 0 W gezet ({why}): {error}')
+            held.append(name)
+            log.info('%s released (%s)', name, why)
         state.releasing.discard(name)
         state.previous.pop(name, None)
         state.sent.pop(name, None)
         state.native.discard(name)
-        log.info('%s released (%s)', name, why)
     return held
+
+
+def release_orphans(state, now: datetime) -> None:
+    """Try once more to release one device that left the configuration while it could not be reached: one a minute, in
+    turn, and after the batteries have been commanded, so an address that never answers holds nothing up."""
+    if not state.orphans:
+        return
+    reporter = _Cycle(state, now, True)
+    item = state.orphans.pop(0)
+    ok, error = _let_go(_build(item))
+    if ok:
+        # it may be a device that is configured again (renamed, other settings): command every battery anew
+        state.sent.clear()
+        state.native.clear()
+        log.info('%s released (left the configuration)', item['naam'])
+    else:
+        item['pogingen'] = item.get('pogingen', 0) + 1
+        if _ms(now) - item.setdefault('sinds', _ms(now)) > ORPHAN_MS and item['pogingen'] >= ORPHAN_TRIES:
+            # gone for good, sold or switched off; its settings (with any password) are not kept for ever
+            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet bereikt in 24 uur, controleer de accu zelf')
+        else:
+            state.orphans.append(item)
+            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet op 0 W gezet: {error}')
+    _save(state)
 
 
 def run_cycle(
@@ -241,8 +286,11 @@ def run_cycle(
         if live and steer_before is not False and state.steer is False:
             hold_batteries(accus, list(accus), state, now, 'dashboard zet sturen uit')
 
-    if live and state.releasing:
-        hold_batteries(accus, sorted(state.releasing), state, now, 'nog vrij te geven')
+    # what this bridge commanded and could not release yet is finished also in trial; so is what a live bridge that
+    # did not stop cleanly left behind, once it starts in trial
+    waiting = set(state.releasing) if live else state.releasing | set(state.previous)
+    if waiting:
+        hold_batteries(accus, sorted(waiting), state, now, 'nog vrij te geven')
         _save(state)
 
     try:
@@ -303,7 +351,8 @@ def run_cycle(
         cycle.report(f'meter niet uitgelezen: {meter_error}')
     phases = _phases(meter['phases_a'])
     previous = {k: v for k, v in state.previous.items() if v in safety.ACTIONS}
-    unread, power_now, uncertain = set(), {}, False  # power_now: what each battery is taken to do, for the sums
+    unread, power_now, guessed = set(), {}, set()  # power_now: what each battery is taken to do, for the sums
+    sum_w = {}  # a power that is too old to use: what the battery was told, for the house sum only
     for cfg, reading in measured:
         error, name = errors.get(cfg.name), cfg.name
         power_now[name] = reading['w']
@@ -311,9 +360,12 @@ def run_cycle(
             state.missed.pop(name, None)
             if reading['w'] is not None:
                 state.measured[name] = reading['w']
+            elif live and (name in state.sent or name in state.measured):  # its power is too old to use
+                sum_w[name] = state.sent.get(name, state.measured.get(name))
+                guessed.add(name)
             continue
-        if refresh:  # not commanded: its command ends by itself, and the quarter step holds it
-            log.warning('%s not read, not commanded this minute: %s', name, error)
+        if refresh:
+            log.warning('%s not read this minute: %s', name, error)
             unread.add(name)
         else:
             cycle.report(f'{name} niet uitgelezen: {error}')
@@ -322,7 +374,8 @@ def run_cycle(
             if _missed(state, name) <= (UNREAD_HOLDS_MIN if holds else UNREAD_MIN):
                 # the most it may be delivering: that demand comes back on the phase when it stops
                 last = state.measured[name]
-                power_now[name], uncertain = min(last, state.sent.get(name, last)), True
+                power_now[name] = min(last, state.sent.get(name, last))
+                guessed.add(name)
             else:  # its countdown ended
                 power_now[name] = 0
     measurement = {
@@ -407,7 +460,7 @@ def run_cycle(
         batteries=[
             (
                 cfg,
-                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']),
+                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s'], sum_w.get(cfg.name)),
                 # its own zero on the meter is told again until that was confirmed once
                 None if cfg.method == 'native' and cfg.name not in state.native else previous.get(cfg.name),
             )
@@ -417,12 +470,12 @@ def run_cycle(
         main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
         hold=frozenset(soc_unknown),
     )
-    if uncertain:
-        # What the unread battery does is a guess, and following the house is a sum with that guess in it. So the others
+    if guessed:
+        # What an unread battery does is a guess, and following the house is a sum with that guess in it. So the others
         # may go on or do less, never more or the other way around: no battery charges or empties into another.
         for i, c in enumerate(decision.commands):
-            sent = state.sent.get(c.name)
-            if c.action == 'AUTO' and c.kind == 'power' and sent is not None:
+            sent = state.sent.get(c.name, 0)  # nothing known to be sent (a failed write): it stays where it is, at 0
+            if guessed - {c.name} and c.action == 'AUTO' and c.kind == 'power':
                 power = max(min(0, sent), min(max(0, sent), c.power_w))
                 if power != c.power_w:
                     note = f' volgt het huis {-power} W, voorzichtig'
@@ -452,8 +505,13 @@ def run_cycle(
     for cfg in batteries:
         command = commands.get(cfg.name)
         if cfg.name in unread:
-            done.append(f'{cfg.name} not read')
-            continue
+            # One with a countdown stops by itself. One that keeps its power is told to hold: at once while it charges
+            # (the fuse), after a second miss otherwise.
+            sent = state.sent.get(cfg.name)
+            stop = sent is None or sent > 0 or (sent < 0 and state.missed.get(cfg.name, 0) >= 2)
+            if not (cycle.live and stop and getattr(accus.get(cfg.name), 'HOLDS_LAST_POWER', False)):
+                done.append(f'{cfg.name} not read')
+                continue
         if command is None:  # only a 'native' battery skips a step, and the bridge has none
             continue
         try:

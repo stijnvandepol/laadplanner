@@ -241,25 +241,28 @@ class Bridge:
         log.info('devices (re)built from the configuration')
         if not _batteries(old_config) and _batteries(self.state.config):
             self.last_step_quarter = None  # the first batteries: measure now, not only at the next quarter
-        if old_drivers is None or not self.live:
+        if old_drivers is None:
             return
+        # in trial too: previous and releasing only name what this bridge commanded itself
         # a battery that was commanded but is gone from the configuration (or now has other settings, or a driver
         # that changed, was removed or broke) is held at 0 W through its old driver, so it does not keep its last power
         before, after = _batteries(old_config), _batteries(self.state.config)
-        changed = [n for n in self.state.previous if n in before and before[n] != after.get(n)]
-        reloads = [
-            n
-            for n in self.state.previous
-            if n in before and n not in changed and before[n].get('driver') in changed_drivers
-        ]
+        ours = set(self.state.previous) | self.state.releasing
+        changed = sorted(n for n in ours if n in before and before[n] != after.get(n))
+        unchanged = [n for n in ours if n in before and n not in changed]
+        reloads = sorted(n for n in unchanged if before[n].get('driver') in changed_drivers)
         old_accus = old_drivers.get('accus') or {}
-        held = runner.hold_batteries(old_accus, changed, self.state, now, 'niet meer ingesteld')
-        held += runner.hold_batteries(old_accus, reloads, self.state, now, 'eigen driver gewijzigd')
+        held = runner.hold_batteries(old_accus, changed, self.state, now, 'niet meer ingesteld', before)
+        held += runner.hold_batteries(old_accus, reloads, self.state, now, 'eigen driver gewijzigd', before)
         if held:
             self.last_step_quarter = None  # command the remaining batteries again in this tick
-        gone = [n for n in changed if n not in after]
-        if gone:
-            self.state.previous = {k: v for k, v in self.state.previous.items() if k not in gone}
+        # another device under the same name starts without a history
+        for n in changed + reloads:
+            self.state.previous.pop(n, None)
+            self.state.sent.pop(n, None)
+            self.state.measured.pop(n, None)
+            self.state.native.discard(n)
+        if changed or reloads:
             runner.save_state(self.state)
 
     def stop(self, now: datetime) -> None:
@@ -291,7 +294,7 @@ class Bridge:
             mode = 'step' if quarter != self.last_step_quarter else 'status'
             if mode == 'step':
                 self.last_step_quarter = quarter  # once per quarter, also when the step fails
-            return runner.run_cycle(
+            summary = runner.run_cycle(
                 mode=mode,
                 container=self.container,
                 state=self.state,
@@ -301,6 +304,8 @@ class Bridge:
                 live=self.live,
                 version=self.version,
             )
+            runner.release_orphans(self.state, now)
+            return summary
         except Exception as e:  # noqa: BLE001 - the loop keeps running; the next minute tries again
             log.exception('cycle failed: %s', e)
             return None
