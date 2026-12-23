@@ -690,7 +690,6 @@ def decide_commands(
     warnings = _check_batteries(fleet, previous, cfg)
 
     demand_now = _house_demand_w(first_net, inp, fleet)
-    max_current = max([abs(a or 0) for a in inp.phase_currents_a] or [0])
     solo = _solo_battery(plan_action, demand_now, fleet, cfg)
 
     commands: list[Command] = []
@@ -703,6 +702,7 @@ def decide_commands(
         if action == AUTO and solo is not None and solo is not battery:
             action, note = HOLD, 'andere accu regelt'
         if action == CHARGE:
+            max_current = _phase_current(battery, inp.phase_currents_a)
             room_w = math.floor(((cfg.phase_max_a - max_current) * VOLTAGE + max(0, member.grid_power_w)) / 50) * 50
             power = min(battery.max_w, room_w)
             if state.temperature_c is not None and state.temperature_c < cfg.cold_stop_c:
@@ -716,6 +716,13 @@ def decide_commands(
 
     warnings += _check_uncontrolled(plan_action, inp, cfg)
     return commands, previous, warnings
+
+
+def _phase_current(battery: BatteryConfig, currents: Sequence[float | None]) -> float:
+    """The current on the battery's own phase, or on the busiest one when its phase is unknown."""
+    if 1 <= battery.phase <= len(currents) and currents[battery.phase - 1] is not None:
+        return abs(currents[battery.phase - 1])
+    return max([abs(a or 0) for a in currents] or [0])
 
 
 def _house_demand_w(first_net: float, inp: PlanInput, fleet: _Fleet) -> float:

@@ -5,6 +5,41 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Installation wizard** on the tab Start, by itself on an installation that was never connected: link, batteries, home,
+  contract, connecting and a live check, ending on trial. The Marstek Venus E is preselected
+  (`app/presets/accus.json`); 800 W or 2500 W per battery. `GET`/`POST /api/wizard`.
+- `install.sh`: install or update with one command, or unattended with options and a prepared profile. `docs/deploy.md`:
+  what it runs on (measured), rolling out to several sites.
+- The bridge is a Compose profile: `COMPOSE_PROFILES=bridge` in `.env` starts it. `BRIDGE_NETWORK`, `LAADPLANNER_PORT` and
+  `LAADPLANNER_VERSION` in `.env`; `BRIDGE_TOKEN` falls back to `DASHBOARD_TOKEN`.
+- **Choose what the AI gets**: per item on the Week tab, with a view of exactly what is sent. What is not shared is not
+  adjusted by Claude either. Everything stays shared until you change it. `GET`/`POST /api/ai`, `GET /api/ai/voorbeeld`.
+- Phase per battery (optional, 1 to 3), for the fuse check.
+- Issue templates for a new device and for a test report; `tests/tools/fake_home.py` imitates two Marsteks and a P1 meter.
+
+### Changed
+- README as a short page with two quick starts; the rest moved to `docs/homey.md`, `docs/settings.md` and `docs/faq.md`.
+- The bridge measures as soon as the first batteries are saved instead of at the next quarter.
+
+### Fixed
+- **Fuse with several batteries (Homey script and bridge).** Each battery got all the room left on the busiest phase, so two
+  on the same phase could together go past the main fuse. They now share it; with the phase filled in each uses its own.
+  A battery that stops delivering, or goes over to charging, counts the demand it was hiding, also for the others. **Homey users: copy the script
+  again from the tab Start.** With two batteries and no phase filled in, charging can be slower than before.
+- A planner setting you change while the weekly review runs is kept; the review used to put the old value back.
+- A main fuse smaller than 25 A now counts in the Homey script and the bridge too, not only in the plan.
+- The generated Homey script now carries the power limit of the profile (`maxW`), so a battery on a normal socket stays
+  at 800 W when it follows the house too.
+- `marstek_udp` with real firmware: request ids fit in 16 bits (most answers would have been refused), 2 s of rest after a
+  reply, one resend, power from `ongrid_power` when `bat_power` is missing (Venus E 3.0 firmware 148), counters at 0 are
+  unknown, temperature in tenths. The search repeats its question. Still not run on hardware by this project.
+
+### Upgrade
+- Without Homey and with a `docker-compose.yml` from before this version: take the new file and put
+  `COMPOSE_PROFILES=bridge` in `.env`.
+- Make a copy of `data` first if you may want to go back: 1.3.0 cannot read a profile saved by this version.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

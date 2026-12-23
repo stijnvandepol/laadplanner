@@ -4,7 +4,9 @@ import json
 import socket
 import sys
 import threading
+import time
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -70,11 +72,23 @@ class FakeHttp:
         self.thread.join(5)
 
 
-class FakeMarstek:
-    """UDP JSON-RPC fake. `mode`: 'ok', 'wrong_id' (id + 1) or 'other_source' (reply from a second socket)."""
+def setUpModule():
+    # the pause a real battery needs is tested on its own; the fakes below answer at once. Port 30000 of the machine
+    # that runs the tests stays free.
+    for name, value in (('QUIET_S', 0), ('SOURCE_PORT', 0)):
+        patch = unittest.mock.patch.object(drivers.marstek_udp, name, value)
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
-    def __init__(self, mode='ok'):
-        self.mode = mode
+
+class FakeMarstek:
+    """UDP JSON-RPC fake. `mode`: 'ok', 'wrong_id' (id + 1), 'other_source' (reply from a second socket), 'silent',
+    'lossy' (the first copy of every request is lost). `status`: ES.GetStatus fields to replace (None = left out);
+    `quiet_s`: ignore what comes within this time after a reply, as the real device."""
+
+    def __init__(self, mode='ok', status=None, temp=21.5, quiet_s=0):
+        self.mode, self.status, self.temp, self.quiet_s = mode, status or {}, temp, quiet_s
+        self.ignored, self.last, self.sources = 0, None, []
         self.requests = []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(('127.0.0.1', 0))
@@ -89,7 +103,7 @@ class FakeMarstek:
     def _result(self, req):
         method = req['method']
         if method == 'ES.GetStatus':
-            return {
+            full = {
                 'id': 0,
                 'bat_soc': 55,
                 'bat_power': 729,
@@ -97,9 +111,11 @@ class FakeMarstek:
                 'offgrid_power': 12,
                 'total_grid_input_energy': 272368,
                 'total_grid_output_energy': 197389,
+                **self.status,
             }
+            return {k: v for k, v in full.items() if v is not None}
         if method == 'Bat.GetStatus':
-            return {'id': 0, 'bat_temp': 21.5}
+            return {'id': 0, 'bat_temp': self.temp}
         if method == 'ES.SetMode':
             return {'id': 0, 'set_result': req['params']['config'].get('mode') == 'Passive'}
         return {}
@@ -112,8 +128,16 @@ class FakeMarstek:
                 continue
             except OSError:
                 return
+            if self.last is not None and time.monotonic() - self.last < self.quiet_s:
+                self.ignored += 1
+                continue
             req = json.loads(raw)
+            again = any(r['id'] == req['id'] for r in self.requests)
             self.requests.append(req)
+            self.sources.append(addr[1])
+            if self.mode == 'silent' or (self.mode == 'lossy' and not again):
+                continue
+            req['id'] %= 65536  # the device keeps 16 bits
             rid = req['id'] + 1 if self.mode == 'wrong_id' else req['id']
             if self.mode == 'stale':  # an old reply (other id) arrives before the real one
                 self.sock.sendto(json.dumps({'id': req['id'] - 1, 'result': {'bat_soc': 1}}).encode(), addr)
@@ -124,6 +148,7 @@ class FakeMarstek:
                 body = {'id': rid, 'error': {'code': -32601, 'message': 'Method not found'}}
             out = json.dumps(body).encode()
             (self.other if self.mode == 'other_source' else self.sock).sendto(out, addr)
+            self.last = time.monotonic()
 
     def close(self):
         self.stop.set()
@@ -271,12 +296,99 @@ class MarstekTest(unittest.TestCase):
         self.assertEqual([c['passive_cfg']['power'] for c in sent], [1200, -1200, 0])
         self.assertTrue(all(c['passive_cfg']['cd_time'] == COMMAND_SECONDS == 960 for c in sent))
 
-    def test_wrong_id_is_ignored(self):
-        fake = FakeMarstek('wrong_id')
+    def fake(self, *args, **kwargs):
+        fake = FakeMarstek(*args, **kwargs)
         self.addCleanup(fake.close)
-        d = self.driver(fake)
+        return fake
+
+    def patch(self, **values):
+        for name, value in values.items():
+            patch = unittest.mock.patch.object(drivers.marstek_udp, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_another_id_is_used_when_the_right_one_does_not_come(self):
+        # seen on a Venus E 2.0; the source address still has to match
+        self.patch(OTHER_ID_S=0.05)
+        self.assertEqual(self.driver(self.fake('wrong_id')).read()['soc'], 55)
+
+    def test_another_id_is_refused_on_a_fixed_local_port(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(('', 0))
+            free = s.getsockname()[1]
+        d = make('marstek_udp', {'host': '127.0.0.1', 'port': self.fake('wrong_id').port, 'local_port': free})
         with unittest_timeout(0.5), self.assertRaises(DriverError):
             d.read()
+
+    def test_waiting_for_the_right_id_does_not_spin(self):
+        self.patch(RESEND_S=0.05, OTHER_ID_S=0.3)
+        driver = self.driver(self.fake('wrong_id'))
+        with unittest.mock.patch.object(drivers.marstek_udp, '_readable', wraps=drivers.marstek_udp._readable) as look:
+            driver.set_power(0)
+        self.assertLess(look.call_count, 20)
+
+    def test_ids_fit_in_sixteen_bits(self):
+        fake = self.fake()
+        d = self.driver(fake)
+        for _ in range(20):
+            d.set_power(0)
+        self.assertTrue(all(1 <= r['id'] <= 65535 for r in fake.requests))
+
+    def test_firmware_148_without_bat_power_and_counters(self):
+        # a Venus E 3.0 on firmware 148: no bat_power, counters at 0
+        status = {'bat_power': None, 'pv_power': 0, 'total_grid_input_energy': 0, 'total_grid_output_energy': 0}
+        for ongrid, w in ((-2491, 2491), (300, -300), (0, 0)):
+            r = self.driver(self.fake(status={**status, 'ongrid_power': ongrid})).read()
+            self.assertEqual(r['w'], w)
+            self.assertIsNone(r['geladen_kwh'])
+            self.assertIsNone(r['ontladen_kwh'])
+            self.assertEqual(r['soc'], 55)
+
+    def test_no_power_at_all_is_unknown(self):
+        self.assertIsNone(self.driver(self.fake(status={'bat_power': None, 'ongrid_power': None})).read()['w'])
+
+    def test_temperature_in_tenths(self):
+        for raw, temp in ((253, 25.3), (25.3, 25.3), (0, 0), (-4, -4), (None, None)):
+            self.assertEqual(self.driver(self.fake(temp=raw)).read()['temp'], temp)
+
+    def test_waits_for_the_quiet_time_after_a_reply(self):
+        self.patch(QUIET_S=0.3)
+        fake = self.fake(quiet_s=0.2)
+        self.assertEqual(self.driver(fake).read()['temp'], 21.5)
+        self.driver(fake).set_power(500)  # another driver object (a test job) waits as well
+        self.assertEqual(fake.ignored, 0)
+        self.assertEqual(len(fake.requests), 3)
+
+    def test_a_lost_request_is_sent_once_more_with_the_same_id(self):
+        self.patch(RESEND_S=0.1)
+        fake = self.fake('lossy')
+        self.driver(fake).set_power(800)
+        self.assertEqual(len(fake.requests), 2)
+        self.assertEqual(fake.requests[0], fake.requests[1])
+
+    def test_the_second_try_comes_from_the_marstek_port(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(('', 0))
+            free = s.getsockname()[1]
+        self.patch(RESEND_S=0.1, SOURCE_PORT=free)
+        fake = self.fake('lossy')
+        self.driver(fake).set_power(0)
+        self.assertNotEqual(fake.sources[0], free)
+        self.assertEqual(fake.sources[1], free)
+
+    def test_the_second_try_works_when_that_port_is_taken(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(('', 0))
+            self.patch(RESEND_S=0.1, SOURCE_PORT=s.getsockname()[1])
+            self.driver(self.fake('lossy')).set_power(0)
+
+    def test_silence_points_at_the_local_api(self):
+        fake = self.fake('silent')
+        self.patch(RESEND_S=0.1)
+        with unittest_timeout(0.3), self.assertRaises(DriverError) as ctx:
+            self.driver(fake).read()
+        self.assertIn('Local API', str(ctx.exception))
+        self.assertEqual(len(fake.requests), 2)  # one resend, not more
 
     def test_other_source_is_ignored(self):
         fake = FakeMarstek('other_source')

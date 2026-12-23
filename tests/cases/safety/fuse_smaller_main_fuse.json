@@ -1,0 +1,47 @@
+{
+  "name": "a main fuse of 16 A lowers the limit",
+  "input": {
+    "now_minute": 31,
+    "quarter": "2026-12-09T09:30",
+    "net_w": 2300,
+    "phases_a": [
+      10,
+      1,
+      1
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "phase": 0,
+        "soc": 50,
+        "w": 0,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      }
+    ],
+    "main_fuse_a": 16,
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 1000
+      }
+    ]
+  }
+}

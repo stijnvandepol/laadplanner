@@ -188,6 +188,32 @@ a.knop { text-decoration: none; display: inline-block; }
 .bridge-fout { color: var(--kritiek); margin: 4px 0; }
 .bridge-regels { background: var(--vlak); border: 1px solid var(--rand); border-radius: 6px; padding: 8px 10px; overflow-x: auto; user-select: all; }
 .bridge-rij select { min-height: 44px; }
+/* start: the installation wizard (wizard.js) */
+.wizard { max-width: 760px; margin: 0 auto; font-size: 15px; }
+.wizard h2 { font-size: 22px; margin: 12px 0; outline: none; }
+.wizard .kaart h2 { font-size: 15px; margin: 0; }
+.wizard progress { width: 100%; height: 6px; accent-color: var(--s1); }
+.wizard fieldset, fieldset.keuzes { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
+.wizard legend, .wiz-veld > span { font-weight: 600; padding: 0; margin-bottom: 6px; color: var(--inkt); }
+.wiz-keuze { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--as); border-radius: 10px; background: var(--kaart); cursor: pointer; }
+.wiz-keuze:has(input:checked) { border-color: var(--s1); box-shadow: inset 0 0 0 1px var(--s1); }
+.wiz-keuze:has(input:focus-visible) { outline: 2px solid var(--s1); outline-offset: 2px; }
+.wiz-keuze input { margin: 3px 0 0; width: 18px; height: 18px; flex: none; }
+.wizard small { display: block; color: var(--inkt-2); font-size: 13px; }
+.wiz-veld { display: flex; flex-direction: column; margin: 12px 0; max-width: 420px; min-width: 0; }
+.wiz-veld input, .wiz-veld select { font: inherit; font-size: 16px; min-height: 44px; color: var(--inkt); background: var(--kaart); border: 1px solid var(--as); border-radius: 8px; padding: 8px 10px; max-width: 100%; margin-bottom: 4px; }
+.wizard .wiz-accu { border: 1px solid var(--rand); border-radius: 10px; padding: 4px 16px; background: var(--kaart); }
+.wizard .wiz-accu legend { padding: 0 6px; margin: 0 0 0 -6px; }
+.wiz-knoppen { margin: 20px 0 8px; }
+.wiz-link { font: inherit; font-size: 13px; background: none; border: 0; padding: 12px 0; min-height: 44px; color: var(--inkt-2); text-decoration: underline; cursor: pointer; }
+.wiz-controle { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
+.wiz-controle li { display: flex; gap: 10px; }
+.wiz-teken { flex: none; width: 1.4em; text-align: center; font-weight: 700; color: var(--inkt-2); }
+.wiz-ok, .wiz-ok .wiz-teken { color: var(--goed); }
+.wiz-controle .wiz-ok { color: var(--inkt); }
+.wiz-fout .wiz-teken { color: var(--kritiek); }
+.wiz-wacht { color: var(--inkt-2); }
+fieldset.keuzes label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 /* start: test, search and the custom drivers panel (bridge-tools.js) */
 .bt-gereedschap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bt-knop { min-height: 44px; padding: 8px 14px; }
@@ -269,3 +295,9 @@ a.knop { text-decoration: none; display: inline-block; }
 .status-uitleg summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
 .status-uitleg dt { font-weight: 600; margin-top: 8px; }
 .status-uitleg dd { margin: 2px 0 0; color: var(--inkt-2); max-width: 60ch; }
+/* what is shared with the AI */
+.ai-delen label.vinkje { align-items: flex-start; }
+.ai-delen label.vinkje > span { display: flex; flex-direction: column; min-width: 0; }
+.ai-delen strong { color: var(--inkt); font-weight: 600; }
+.ai-niet-mee { color: var(--inkt); }
+.ai-voorbeeld { max-height: 420px; overflow: auto; margin: 0; padding: 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--rand); border-radius: 8px; }

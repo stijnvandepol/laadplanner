@@ -11,6 +11,7 @@
         "min_pct": 10,
         "capacity_kwh": 5.0,
         "max_w": 2500,
+        "phase": 0,
         "controlled": true
       }
     ],

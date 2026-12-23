@@ -95,6 +95,7 @@ BATTERY_NUMBERS: dict[str, tuple[float, float, str]] = {
     'min_pct': (0, 90, 'Reserve (%)'),
     'capacity_kwh': (0.5, 100, 'Capaciteit (kWh)'),
     'max_w': (100, 25000, 'Max vermogen (W)'),
+    'phase': (0, 3, 'Fase (1, 2 of 3; 0 = onbekend)'),
 }
 
 
@@ -114,9 +115,13 @@ def _checked_batteries(values: Any) -> tuple[BatteryConfig, ...]:
         if not isinstance(b, dict) or not isinstance(b.get('name'), str) or not NAME.match(b['name']):
             raise Invalid('Accu: de naam mag alleen kleine letters, cijfers en streepjes bevatten (zoals accu-1)')
         numbers = {
-            k: _checked_number(b.get(k), low, high, f'{b["name"]}: {label}')
+            # phase came later: a profile from before has none
+            k: _checked_number(b.get(k, 0 if k == 'phase' else None), low, high, f'{b["name"]}: {label}')
             for k, (low, high, label) in BATTERY_NUMBERS.items()
         }
+        if numbers['phase'] != int(numbers['phase']):
+            raise Invalid(f'{b["name"]}: de fase is 1, 2 of 3 (0 = onbekend)')
+        numbers['phase'] = int(numbers['phase'])
         batteries.append(BatteryConfig(name=b['name'], controlled=b.get('controlled') is not False, **numbers))
     if len({b.name for b in batteries}) != len(batteries):
         raise Invalid("Accu's: elke accu heeft een eigen naam nodig")

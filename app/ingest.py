@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import conf
 import discovery
-from planner import control, settings, shadow, sources, week
+from planner import control, settings, shadow, sharing, sources, week
 from planner import score as score_log
 from planner.config import battery_name
 from planner.timeutil import get_tz
@@ -185,21 +185,32 @@ def api_sturing_zet(p):
 
 _week_lock = threading.Lock()
 
+def week_invoer(nu_ms):
+    """Waar de weekcontrole mee rekent (zonder het weer)."""
+    with db() as con:
+        cfg = shadow.load_config(con, kv_lees, kv_zet, conf.LAT, conf.LON)
+        cfg = cfg.with_overrides(kv_lees(con, 'config')[0])
+        cijfers = {
+            'score': kv_lees(con, 'score')[0] or {},
+            'profile': kv_lees(con, 'profiel')[0] or {},
+            'model_info': kv_lees(con, 'model')[0] or {},
+            'price_forecast': kv_lees(con, 'source_forecast')[0] if cfg.price_source != sources.SOURCE_FIXED else None,
+            'previous_week': kv_lees(con, 'week')[0],
+        }
+    cijfers['known_prices'] = sources.price_records(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet))
+    return cfg, cijfers
+
 def weekcontrole(nu_ms=None, handmatig=False):
     """Draait de wekelijkse controle als het tijd is (of altijd bij handmatig). Geeft het weekverslag of None.
     Niet zolang het oude Homey-script zelf nog een scorelog levert, en alleen als de container stuurt."""
     nu_ms = int(time.time() * 1000) if nu_ms is None else nu_ms
     with _week_lock:
+        cfg, cijfers = week_invoer(nu_ms)
+        vorige = cijfers['previous_week']
         with db() as con:
-            cfg = shadow.load_config(con, kv_lees, kv_zet, conf.LAT, conf.LON)
-            cfg = cfg.with_overrides(kv_lees(con, 'config')[0])
-            vorige, score = kv_lees(con, 'week')[0], kv_lees(con, 'score')[0] or {}
             poging = kv_lees(con, 'week_poging')[0]
             homey = control.homey_owns_learning(con, kv_lees, nu_ms)
             stuurt = sturing_staat(con)['stuurt']
-            profiel, model = kv_lees(con, 'profiel')[0] or {}, kv_lees(con, 'model')[0] or {}
-            voorspelling = kv_lees(con, 'source_forecast')[0] if cfg.price_source != sources.SOURCE_FIXED else None
-        prijzen = sources.price_records(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet))
         if homey:
             if handmatig:
                 raise control.BadRequest('het Homey-script doet de weekcontrole nog zelf')
@@ -209,13 +220,30 @@ def weekcontrole(nu_ms=None, handmatig=False):
             return None
         with db() as con:
             kv_zet(con, 'week_poging', nu_ms)
+        weer = sources.daily_weather(cfg)
+        with db() as con:   # pas nu: wie tijdens het ophalen iets uitzet, deelt het niet meer
+            delen = kv_lees(con, sharing.KEY)[0]
         verslag, instellingen = week.review(
-            nu_ms, cfg, score, sources.daily_weather(cfg), profiel, model, prijzen, voorspelling, vorige,
-            conf.CLAUDE_API_KEY, conf.CLAUDE_MODEL)
+            nu_ms, cfg, weather=weer, **cijfers,
+            api_key=conf.CLAUDE_API_KEY, model=conf.CLAUDE_MODEL, share=delen)
         with db() as con:
             wie = 'Claude' if verslag['bron'].startswith('Claude') else 'weekcontrole'
             geldend = {naam: getattr(cfg, t.attr) for naam, t in week.LIMITS.items()}
-            settings.write_config(con, kv_lees, kv_zet, instellingen, wie, verslag['waarom'], nu_ms, geldend)
+            nu_cfg = shadow.load_config(con, kv_lees, kv_zet, conf.LAT, conf.LON)
+            nu_cfg = nu_cfg.with_overrides(kv_lees(con, 'config')[0])
+            huidig = {naam: getattr(nu_cfg, t.attr) for naam, t in week.LIMITS.items()}
+            # changed by hand while the review ran: that choice stays
+            zelf = {naam for naam in week.LIMITS if huidig[naam] != geldend[naam]}
+            instellingen = {**instellingen, **{naam: huidig[naam] for naam in zelf}}
+            week.withdraw(verslag, zelf)
+            nieuw = {k: v for k, v in instellingen.items() if k not in week.LIMITS or v != huidig[k]}
+            # what the own calculation adjusted is not logged as Claude's
+            eigen = {k: v for k, v in nieuw.items() if k in verslag['eigenBijgesteld']}
+            rest = {k: v for k, v in nieuw.items() if k not in eigen}
+            settings.write_config(con, kv_lees, kv_zet, rest, wie, verslag['waarom'], nu_ms, geldend)
+            if eigen:
+                settings.write_config(con, kv_lees, kv_zet, eigen, 'weekcontrole',
+                                      'de zonvoorspelling zat er meer dan 10% naast', nu_ms, geldend)
             kv_zet(con, 'week', verslag)
             logboek = kv_lees(con, 'week_log')[0]
             logboek = logboek if isinstance(logboek, list) else []

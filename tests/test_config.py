@@ -51,5 +51,13 @@ class Storage(unittest.TestCase):
         self.assertEqual(cfg.phase_max_a, 22.5)
 
 
+class NewerProfile(unittest.TestCase):
+    def test_keys_of_a_newer_version_are_ignored(self):
+        data = to_dict(PlannerConfig())
+        data['later'] = 1
+        data['batteries'][0]['later'] = 1
+        self.assertEqual(from_dict(data), PlannerConfig())
+
+
 if __name__ == '__main__':
     unittest.main()

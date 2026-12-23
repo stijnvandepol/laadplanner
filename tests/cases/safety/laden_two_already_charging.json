@@ -1,0 +1,67 @@
+{
+  "name": "two batteries that charge already keep their power on a full fuse",
+  "input": {
+    "now_minute": 31,
+    "quarter": "2026-12-09T09:30",
+    "net_w": 5175,
+    "phases_a": [
+      22.5,
+      1,
+      1
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "soc": 50,
+        "w": 2500,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      },
+      {
+        "name": "accu-2",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "soc": 50,
+        "w": 350,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      }
+    ],
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        },
+        {
+          "naam": "accu-2",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 2500
+      },
+      {
+        "name": "accu-2",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 350
+      }
+    ]
+  }
+}

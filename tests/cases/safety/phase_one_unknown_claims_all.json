@@ -1,0 +1,69 @@
+{
+  "name": "a battery on an unknown phase takes room on every phase",
+  "input": {
+    "now_minute": 31,
+    "quarter": "2026-12-09T09:30",
+    "net_w": 230,
+    "phases_a": [
+      1,
+      1,
+      1
+    ],
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "phase": 0,
+        "soc": 50,
+        "w": 0,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      },
+      {
+        "name": "accu-2",
+        "min_pct": 12,
+        "max_w": 2500,
+        "method": "follow",
+        "phase": 3,
+        "soc": 50,
+        "w": 0,
+        "temp": 15,
+        "silent_s": 10,
+        "previous": null
+      }
+    ],
+    "answer": {
+      "opdrachten": [
+        {
+          "naam": "accu-1",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        },
+        {
+          "naam": "accu-2",
+          "actie": "LADEN",
+          "vermogen_w": 2500
+        }
+      ]
+    }
+  },
+  "expect": {
+    "commands": [
+      {
+        "name": "accu-1",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 2500
+      },
+      {
+        "name": "accu-2",
+        "action": "LADEN",
+        "kind": "power",
+        "power_w": 2400
+      }
+    ]
+  }
+}

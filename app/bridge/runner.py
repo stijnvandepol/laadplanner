@@ -92,6 +92,7 @@ def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[
     (the household profile), never from defaults here."""
     config = config or {}
     minimum, limit = config.get('min') or {}, config.get('max_w') or {}
+    phases = config.get('fase') if isinstance(config.get('fase'), dict) else {}
     out, problems = [], []
     for item in ((config.get('config') or {}).get('accus')) or []:
         if not isinstance(item, dict) or not isinstance(item.get('naam'), str):
@@ -104,7 +105,8 @@ def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[
         if min_pct is None or max_w is None or max_w <= 0:
             problems.append(f'{name}: staat niet (meer) in het profiel van de container, niet aangestuurd')
             continue
-        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow'))
+        phase = phases.get(name)  # absent from an older container: unknown
+        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow', phase if phase in (1, 2, 3) else 0))
     return out, problems
 
 
@@ -323,6 +325,8 @@ def run_cycle(
     if steer is False and cycle.live:
         cycle.live = False
         source += NO_STEER
+    soc_unknown = {cfg.name for cfg, r in measured if r['soc'] is None}
+    fuse_a = number((config or {}).get('zekering_a'))  # absent from an older container
     decision = safety.decide(
         now_minute=cycle.now.minute,
         quarter=quarter,
@@ -333,8 +337,9 @@ def run_cycle(
             for cfg, r in measured
         ],
         answer=answer,
+        main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
+        hold=frozenset(soc_unknown),
     )
-    soc_unknown = {cfg.name for cfg, r in measured if r['soc'] is None}
     for i, c in enumerate(decision.commands):  # stricter than the Homey script: never steer a battery blind
         if c.name in soc_unknown:
             decision.commands[i] = safety.Command(c.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE)

@@ -51,6 +51,8 @@ command, set up in the dashboard (tab Start, step *Zonder Homey*). Answer:
   describes the field differently; the bridge may ignore it. The dashboard copy never contains `geheim`.
 - `min`: per controlled battery `naam` -> reserve in percent, from the household profile.
 - `max_w`: per controlled battery `naam` -> power limit in W, from the profile; a battery's own `max_w` can only lower it.
+- `fase` (since 1.4.0, additive): `naam` -> 1, 2 or 3 for a battery whose phase is known. Absent = unknown.
+- `zekering_a` (since 1.4.0, additive): the main fuse per phase in A. The link never counts more than 25.
 
 The container only stores and serves this; it never contacts a device. A bridge that cannot fetch it keeps using the
 copy it stored. The dashboard saves the configuration with `POST /api/v1/bridge` (password and `X-Laadplanner: 1`): a
@@ -110,3 +112,11 @@ follows the house.
 
 Fields are only ever added. A link ignores fields it does not know; the container ignores fields it does not know.
 A change that cannot be additive gets a new `v`.
+
+## The wizard (dashboard only, additive)
+
+`GET /api/wizard` gives where the installation wizard is: `tonen`, `stap`, `route` (`homey`, `bridge` or `null`), `accu`
+(id of the chosen battery preset or `null`), `accus` (the presets), `bevestigd` (the profile
+is the user's own), `proef` (steering is off) and `kan_wijzigen`.
+`POST /api/wizard` (password and `X-Laadplanner: 1`) changes `stap`, `route`, `accu` or `klaar`. The first call on an
+installation that was never connected sets `sturen` to `false`: it starts on trial.

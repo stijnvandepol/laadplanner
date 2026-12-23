@@ -14,8 +14,9 @@ import conf
 import discovery
 import overview
 import stats
-from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
-from planner import __version__, control, settings, shadow, sources
+from ingest import capaciteit, eigen_accus, sturing_staat, week_invoer, weekcontrole
+from planner import __version__, control, settings, shadow, sharing, sources
+from planner import week as weekplan
 from storage import BATTERY_VELDEN, _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
 
 log = logging.getLogger('laadplanner')
@@ -273,6 +274,38 @@ def api_weekcontrole(_p):
     """De weekcontrole nu draaien, vanuit het dashboard."""
     return {'week': weekcontrole(handmatig=True)}
 
+def api_ai():
+    """Wat de weekcontrole met Claude deelt: de keuze van de gebruiker en wat er daardoor echt meegaat."""
+    with db() as con:
+        delen = kv_lees(con, sharing.KEY)[0]
+        homey = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
+    mee = sharing.shared(delen)
+    return {'claude': bool(conf.CLAUDE_API_KEY), 'model': conf.CLAUDE_MODEL, 'kan_wijzigen': bool(conf.WACHTWOORD),
+            'homey_leert': homey,   # the old script then does the review, and asks Claude itself
+            'delen': [{'id': i, 'aan': aan, 'mee': i in mee, 'nodig': list(sharing.NEEDS.get(i, ()))}
+                      for i, aan in sharing.choice(delen).items()]}
+
+def api_ai_zet(p):
+    """Vanuit het dashboard: {'delen': {onderdeel: true/false}}; wat er niet in staat blijft zoals het was."""
+    nieuw = p.get('delen')
+    if not isinstance(nieuw, dict) or not nieuw:
+        raise control.BadRequest('geef delen')
+    if any(k not in sharing.ITEMS or not isinstance(v, bool) for k, v in nieuw.items()):
+        raise control.BadRequest('onbekend onderdeel, of geen ja of nee')
+    with _lock, db() as con:
+        kv_zet(con, sharing.KEY, {**sharing.choice(kv_lees(con, sharing.KEY)[0]), **nieuw})
+    log.info('delen met Claude gewijzigd vanuit het dashboard: %s', nieuw)
+    return api_ai()
+
+def api_ai_voorbeeld():
+    """Precies wat er nu naar Claude zou gaan. Er wordt niets verstuurd."""
+    nu_ms = int(time.time() * 1000)
+    cfg, cijfers = week_invoer(nu_ms)
+    weer = sources.daily_weather(cfg)
+    with db() as con:
+        delen = kv_lees(con, sharing.KEY)[0]
+    return {'voorbeeld': weekplan.preview(delen, nu_ms, cfg, weather=weer, **cijfers)}
+
 def api_schaduw():
     with db() as con:
         samenvatting = shadow.summary(con)
@@ -417,6 +450,79 @@ def api_model():
 
 
 # ---------------------------------------------------------------------
+# Setup wizard: where the user is, and the battery presets
+# ---------------------------------------------------------------------
+WIZARD_KEY = 'wizard'
+WIZARD_STEPS = ('welkom', 'koppeling', 'accus', 'huis', 'contract', 'verbinden', 'controle')
+WIZARD_LINKS = ('homey', 'bridge')
+
+
+def accu_presets():
+    """Batteries with known figures (app/presets/accus.json); the first one is preselected in the wizard."""
+    try:
+        with open(conf.ACCU_PRESETS, encoding='utf-8') as f:
+            return json.load(f)['accus']
+    except (OSError, ValueError, KeyError):
+        log.exception('accus.json niet gelezen')
+        return []
+
+
+def _untouched(con):
+    """An installation that was never connected: no link seen, no devices chosen. A profile may be there already (a
+    prepared one, loaded by install.sh): the wizard then shows its values."""
+    return not any(kv_lees(con, k)[0] for k in ('laatste_ontvangst', 'bridge_config', 'koppeling_keuze'))
+
+
+def _wizard_view(con):
+    stored = kv_lees(con, WIZARD_KEY)[0]
+    state = stored if isinstance(stored, dict) else {}
+    return {'tonen': not state['klaar'] if state else _untouched(con), 'stap': state.get('stap') or WIZARD_STEPS[0],
+            'route': state.get('route'), 'accu': state.get('accu'), 'accus': accu_presets(),
+            # the profile counts as the user's own once it was saved or a link worked with it
+            'bevestigd': bool(kv_lees(con, 'setup_klaar')[0]) or not _untouched(con),
+            'proef': _untouched(con) or control.read_state(con, kv_lees)['sturen'] is False,
+            'kan_wijzigen': bool(conf.WACHTWOORD)}
+
+
+def api_wizard():
+    with db() as con:
+        return _wizard_view(con)
+
+
+def api_wizard_zet(p):
+    """From the dashboard: remember the step, the link, the battery preset and whether the wizard is done. The first
+    call on a fresh installation puts steering on trial: a wizard never ends in a battery that is being controlled
+    without the user having chosen that."""
+    state = {}
+    if 'stap' in p:
+        if p['stap'] not in WIZARD_STEPS:
+            raise control.BadRequest('onbekende stap')
+        state['stap'] = p['stap']
+    if 'route' in p:
+        if p['route'] not in WIZARD_LINKS:
+            raise control.BadRequest('kies homey of bridge')
+        state['route'] = p['route']
+    if 'accu' in p:
+        if p['accu'] is not None and p['accu'] not in [a['id'] for a in accu_presets()]:
+            raise control.BadRequest('onbekende accu')
+        state['accu'] = p['accu']
+    if 'klaar' in p:
+        if not isinstance(p['klaar'], bool):
+            raise control.BadRequest('klaar moet true of false zijn')
+        state['klaar'] = p['klaar']
+    if not state:
+        raise control.BadRequest('geef stap, route, accu of klaar')
+    with _lock, db() as con:
+        stored = kv_lees(con, WIZARD_KEY)[0]
+        if not isinstance(stored, dict):
+            stored = {'klaar': False}
+            if _untouched(con):
+                control.set_state(con, kv_lees, kv_zet, {'sturen': False}, 'dashboard')
+        kv_zet(con, WIZARD_KEY, {**stored, **state})
+        return _wizard_view(con)
+
+
+# ---------------------------------------------------------------------
 # Homey link: address, token and the ready-made script
 # ---------------------------------------------------------------------
 _URL_OK = re.compile(r'^https?://[A-Za-z0-9._:\-\[\]]+(/[A-Za-z0-9._~/\-]*)?$')
@@ -438,9 +544,10 @@ def homey_script(host=None):
         tekst = f.read()
     with db() as con:
         keuze = kv_lees(con, 'koppeling_keuze')[0]
-        minimums = {b.name: b.min_pct for b in settings.read_profile(con, kv_lees).batteries}
+        profile = settings.read_profile(con, kv_lees)
+    tekst = discovery.fill_fuse(tekst, profile.main_fuse_a)
     if keuze:
-        tekst = discovery.fill_script(tekst, keuze, minimums)
+        tekst = discovery.fill_script(tekst, keuze, {b.name: b for b in profile.batteries})
     url, token = container_url(host), conf.TOKEN
     tekst, n1 = re.subn(r"^const CONTAINER_URL = '[^']*';", lambda _m: f"const CONTAINER_URL = '{url}';",
                         tekst, count=1, flags=re.M)
@@ -489,7 +596,9 @@ def api_bridge(nu=None):
         _bridge_contact(con, nu)
         config = kv_lees(con, 'bridge_config')[0] or None
         minimum, limit = _bridge_limits(con, config)
-    return {'config': config, 'min': minimum, 'max_w': limit}
+        profile = settings.read_profile(con, kv_lees)
+        phase = {b.name: b.phase for b in profile.batteries if b.controlled and b.phase}
+    return {'config': config, 'min': minimum, 'max_w': limit, 'fase': phase, 'zekering_a': profile.main_fuse_a}
 
 
 def api_bridge_dashboard():

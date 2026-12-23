@@ -472,7 +472,7 @@
   }
   $('inst-accu-erbij').addEventListener('click', () => {
     const n = document.querySelectorAll('#inst-accus tr.accu').length + 1;
-    $('inst-accus').querySelector('tbody').append(accuRij({ name: 'accu-' + n, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, controlled: true }, instStand.velden.accu));
+    $('inst-accus').querySelector('tbody').append(accuRij({ name: 'accu-' + n, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, phase: 0, controlled: true }, instStand.velden.accu));
     accuKnoppen();
   });
   $('inst-form').addEventListener('submit', e => {
@@ -534,7 +534,7 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { start: () => window.Start.laad(), overzicht: () => window.Overzicht.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
+  const LADERS = { start: () => window.Start.laad(), overzicht: () => window.Overzicht.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); await window.AiDelen.laad().catch(() => {}); }, instellingen: laadInstellingen,
     status: async () => { await laadControles(); toonModel(await haal('/api/model')); await laadSchaduw().catch(() => {}); } };
   let actief = 'overzicht';
   async function toon(tab) {
@@ -565,6 +565,7 @@
   // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Overzicht
   async function eersteTab() {
     if (location.hash) return uitAdres();
+    try { if ((await haal('/api/wizard')).tonen) return 'start'; } catch (e) { /* not answered: decide as below */ }
     try {
       const lijst = (await haal('/api/status')).controles || [];
       const s = id => (lijst.find(c => c.id === id) || {}).staat;

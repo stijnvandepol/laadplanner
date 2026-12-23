@@ -23,14 +23,14 @@ async function runCase(c) {
     devices[IDS[n]] = { measure_battery: b.soc, measure_power_ongrid: b.w, measure_temperature: b.temp, last_message_received: b.silent_s };
     if (b.previous) store.laadplan_actie[b.name] = b.previous;
   });
-  const batteries = '[' + i.batteries.map((b, n) => `{ name: '${b.name}', id: '${IDS[n]}', driver: 'marstek_venus', min: ${b.min_pct}, maxW: ${b.max_w}, autoMethod: '${b.method}' }`).join(', ') + ']';
+  const batteries = '[' + i.batteries.map((b, n) => `{ name: '${b.name}', id: '${IDS[n]}', driver: 'marstek_venus', min: ${b.min_pct}, maxW: ${b.max_w}, autoMethod: '${b.method}', phase: ${b.phase || 0} }`).join(', ') + ']';
   const answer = {
     v: 1, gemaakt: new Date(nowMs).toISOString(), strategie: 'test',
     opdrachten: i.answer.opdrachten.map(o => ({ ...o, geldig_tot: new Date(nowMs + 17 * 60000).toISOString(), reden: 'test' })),
     plan: i.answer.plan || [[i.quarter, 'VASTHOUDEN', 0, 45, 0.3, i.net_w || 0, 0]],
     adviezen: [],
   };
-  const r = await runLink({ devices, store, nowMs, batteries, fetch: async () => ({ ok: true, status: 200, json: async () => answer }) });
+  const r = await runLink({ devices, store, nowMs, batteries, mainFuseA: i.main_fuse_a || 25, fetch: async () => ({ ok: true, status: 200, json: async () => answer }) });
   const byId = Object.fromEntries(IDS.map((id, n) => [id.replace('homey-id-', ''), n]));
   const commands = r.cards.filter(x => x.id.includes('marstek')).map(x => {
     const [device, card] = x.id.split(':');
@@ -44,7 +44,7 @@ async function runCase(c) {
   return { commands, reports: notices.map(reportCode).sort() };
 }
 
-(async () => {
+if (require.main === module) (async () => {
   let failed = 0, ran = 0, skipped = 0;
   for (const file of fs.readdirSync(DIR).filter(f => f.endsWith('.json')).sort()) {
     const c = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8'));
@@ -59,3 +59,5 @@ async function runCase(c) {
   console.log(`${ran} passed, ${failed} failed, ${skipped} skipped`);
   process.exit(failed || !ran ? 1 : 0);
 })();
+
+module.exports = { runCase };

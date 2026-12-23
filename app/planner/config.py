@@ -21,6 +21,7 @@ class BatteryConfig:
     capacity_kwh: float = 5.12
     max_w: float = 2500  # max charge and discharge power
     controlled: bool = True  # False: does not take part in the plan
+    phase: int = 0  # the phase it is connected to (1 to 3), for the fuse check of the link; 0 = unknown
 
 
 @dataclass(frozen=True)
@@ -187,6 +188,9 @@ def to_dict(config: PlannerConfig) -> dict[str, Any]:
 def from_dict(data: dict[str, Any]) -> PlannerConfig:
     known = {f.name for f in fields(PlannerConfig)}
     data = {k: v for k, v in data.items() if k in known}  # a field that no longer exists is ignored
-    data['batteries'] = tuple(BatteryConfig(**b) for b in data.get('batteries', []))
+    battery_keys = {f.name for f in fields(BatteryConfig)}  # a key of a newer version is ignored too
+    data['batteries'] = tuple(
+        BatteryConfig(**{k: v for k, v in b.items() if k in battery_keys}) for b in data.get('batteries', [])
+    )
     data['log_batteries'] = tuple(data.get('log_batteries', ('accu-1', 'accu-2')))
     return PlannerConfig(**data)

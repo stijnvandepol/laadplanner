@@ -1,5 +1,5 @@
 {
-  "name": "LADEN with 20 A on every phase leaves 550 W",
+  "name": "LADEN with 20 A on every phase leaves 550 W, for both batteries together",
   "input": {
     "now_minute": 31,
     "quarter": "2026-12-09T09:30",
@@ -58,9 +58,9 @@
       },
       {
         "name": "accu-2",
-        "action": "LADEN",
+        "action": "VASTHOUDEN",
         "kind": "power",
-        "power_w": 550
+        "power_w": 0
       }
     ]
   }

@@ -37,7 +37,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('BT.gereedschap(', START)
         self.assertIn('window.BridgeTools.paneel(d)', START)
         # the config name goes with a test of a solar inverter or battery, so a saved '***' can be restored
-        self.assertIn("'br-accu-' + i, naam)", START)
+        self.assertIn("'br-accu-' + i, naam, ", START)
         self.assertIn("'br-zon-' + zonTeller, naam)", START)
         self.assertIn('if (o.naam) body.naam = o.naam', TOOLS)
 

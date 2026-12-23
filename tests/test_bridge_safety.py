@@ -17,7 +17,7 @@ QUARTER = '2026-12-09T09:30'
 def run_input(i: dict):
     batteries = [
         (
-            BatteryCfg(b['name'], b['min_pct'], b['max_w'], b['method']),
+            BatteryCfg(b['name'], b['min_pct'], b['max_w'], b['method'], b.get('phase', 0)),
             BatteryNow(b['soc'], b['w'], b['temp'], b['silent_s']),
             b['previous'],
         )
@@ -30,6 +30,7 @@ def run_input(i: dict):
         phases_a=i['phases_a'],
         batteries=batteries,
         answer=i['answer'],
+        main_fuse_a=i.get('main_fuse_a', 25),
     )
 
 

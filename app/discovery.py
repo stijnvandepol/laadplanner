@@ -110,16 +110,24 @@ def _js(value: str) -> str:
     return "'" + value + "'"
 
 
-def fill_script(text: str, mapping: dict[str, Any], minimums: dict[str, float]) -> str:
-    """The script with METER, SOLAR and BATTERIES replaced by the mapping. Raises RuntimeError if the script
+def _limits(battery: Any) -> str:
+    if battery is None:
+        return ', min: 12'
+    phase = f', phase: {int(battery.phase)}' if battery.phase else ''
+    return f', min: {battery.min_pct:g}, maxW: {battery.max_w:g}{phase}'
+
+
+def fill_script(text: str, mapping: dict[str, Any], batteries: dict[str, Any]) -> str:
+    """The script with METER, SOLAR and BATTERIES replaced by the mapping; reserve, power limit and phase come from
+    ``batteries`` (name -> BatteryConfig). Raises RuntimeError if the script
     no longer has the three blocks in the expected shape."""
     solar_lines = [
         f"  {{ name: {_js(z['naam'])}, id: {_js(z['id'])}, capability: {_js(z['capability'])} }}"
         for z in mapping['zon']
     ]
     battery_lines = [
-        f"  {{ name: {_js(b['naam'])}, id: {_js(b['id'])}, driver: {_js(b['driver'])}, "
-        f"min: {minimums.get(b['naam'], 12):g} }}"
+        f"  {{ name: {_js(b['naam'])}, id: {_js(b['id'])}, driver: {_js(b['driver'])}"
+        f"{_limits(batteries.get(b['naam']))} }}"
         for b in mapping['accus']
     ]
     solar, batteries = ',\n'.join(solar_lines), ',\n'.join(battery_lines)
@@ -132,4 +140,13 @@ def fill_script(text: str, mapping: dict[str, Any], minimums: dict[str, float]) 
         text, n = re.subn(pattern, lambda _m, r=replacement: r, text, count=1, flags=re.M | re.S)
         if n != 1:
             raise RuntimeError('Accu-Uitvoerder.js heeft METER, SOLAR of BATTERIES niet meer in de verwachte vorm')
+    return text
+
+
+def fill_fuse(text: str, main_fuse_a: float) -> str:
+    """The script with the main fuse of the profile. The script itself never counts more than 25 A per phase."""
+    line = f'const MAIN_FUSE_A = {main_fuse_a:g};'
+    text, n = re.subn(r'^const MAIN_FUSE_A = [\d.]+;', line, text, count=1, flags=re.M)
+    if n != 1:
+        raise RuntimeError('Accu-Uitvoerder.js heeft MAIN_FUSE_A niet meer in de verwachte vorm')
     return text
