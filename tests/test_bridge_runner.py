@@ -1122,9 +1122,10 @@ class HoldsLastPower(Base):
 
     def test_a_removed_battery_is_given_up_after_a_day(self):
         bridge = self.remove_while_unreachable()
-        bridge.tick(NOW + timedelta(hours=23))
-        self.assertEqual(len(self.state.orphans), 1)
         bridge.tick(NOW + timedelta(hours=25))
+        self.assertEqual(len(self.state.orphans), 1)  # a bridge that was off a day has hardly tried yet
+        for minute in range(runner.ORPHAN_TRIES):
+            bridge.tick(NOW + timedelta(hours=25, minutes=minute))
         self.assertEqual(self.state.orphans, [])
 
     def test_a_release_through_a_broken_driver_keeps_waiting(self):

@@ -294,7 +294,7 @@ class Bridge:
             mode = 'step' if quarter != self.last_step_quarter else 'status'
             if mode == 'step':
                 self.last_step_quarter = quarter  # once per quarter, also when the step fails
-            return runner.run_cycle(
+            summary = runner.run_cycle(
                 mode=mode,
                 container=self.container,
                 state=self.state,
@@ -304,6 +304,8 @@ class Bridge:
                 live=self.live,
                 version=self.version,
             )
+            runner.release_orphans(self.state, now)
+            return summary
         except Exception as e:  # noqa: BLE001 - the loop keeps running; the next minute tries again
             log.exception('cycle failed: %s', e)
             return None

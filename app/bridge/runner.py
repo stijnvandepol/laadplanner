@@ -50,6 +50,7 @@ UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did l
 UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
 FROZEN_W = 200  # a battery changed this much and the meter still says exactly the same: the meter stands still
 ORPHAN_MS = 24 * 3600 * 1000  # how long a device that left the configuration is still tried
+ORPHAN_TRIES = 30  # and at least this often: time the bridge was off does not count as trying
 METER_FROZEN = 'de meter geeft steeds dezelfde waarde'
 BATTERY_KEYS = ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh')
 STEP_ONLY = ('silent', 'not_charging', 'not_delivering')
@@ -230,7 +231,7 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str, items: 
             if item is None:
                 state.releasing.add(name)
                 continue
-            if not any({**x, 'sinds': None} == {**item, 'sinds': None} for x in state.orphans):
+            if not any({**x, 'sinds': 0, 'pogingen': 0} == {**item, 'sinds': 0, 'pogingen': 0} for x in state.orphans):
                 state.orphans.append({**item, 'sinds': _ms(now)})
         else:
             if error:
@@ -245,24 +246,27 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str, items: 
 
 
 def release_orphans(state, now: datetime) -> None:
-    """Try again to release the devices that left the configuration while they could not be reached."""
+    """Try once more to release one device that left the configuration while it could not be reached: one a minute, in
+    turn, and after the batteries have been commanded, so an address that never answers holds nothing up."""
+    if not state.orphans:
+        return
     reporter = _Cycle(state, now, True)
-    for item in list(state.orphans):
-        ok, error = _let_go(_build(item))
-        since = item.setdefault('sinds', _ms(now))
-        if not ok and _ms(now) - since > ORPHAN_MS:
-            # gone for good, sold or switched off; its settings (with any password) are not kept for ever
-            state.orphans.remove(item)
-            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet bereikt in 24 uur, controleer de accu zelf')
-            continue
-        if not ok:
-            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet op 0 W gezet: {error}')
-            continue
-        state.orphans.remove(item)
+    item = state.orphans.pop(0)
+    ok, error = _let_go(_build(item))
+    if ok:
         # it may be a device that is configured again (renamed, other settings): command every battery anew
         state.sent.clear()
         state.native.clear()
         log.info('%s released (left the configuration)', item['naam'])
+    else:
+        item['pogingen'] = item.get('pogingen', 0) + 1
+        if _ms(now) - item.setdefault('sinds', _ms(now)) > ORPHAN_MS and item['pogingen'] >= ORPHAN_TRIES:
+            # gone for good, sold or switched off; its settings (with any password) are not kept for ever
+            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet bereikt in 24 uur, controleer de accu zelf')
+        else:
+            state.orphans.append(item)
+            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet op 0 W gezet: {error}')
+    _save(state)
 
 
 def run_cycle(
@@ -285,8 +289,7 @@ def run_cycle(
     # what this bridge commanded and could not release yet is finished also in trial; so is what a live bridge that
     # did not stop cleanly left behind, once it starts in trial
     waiting = set(state.releasing) if live else state.releasing | set(state.previous)
-    if waiting or state.orphans:
-        release_orphans(state, now)
+    if waiting:
         hold_batteries(accus, sorted(waiting), state, now, 'nog vrij te geven')
         _save(state)
 
