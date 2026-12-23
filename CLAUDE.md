@@ -48,7 +48,8 @@ Two parts that only meet over HTTP, with two possible links to the devices:
   against the safety rules and executes. It runs outside this process and is tested with a harness
   (`tests/homey/harness.js`) that fakes devices, variables, flow cards and the clock.
 - **Bridge** (`app/bridge/`, `python -m bridge`, the optional `bridge` service in the compose file): the same job as the
-  Homey link without Homey. It reads the meter, solar and batteries through drivers (`app/bridge/drivers/`), asks
+  Homey link, run by us instead of by Homey (devices directly, or from a Homey Pro over its Web API: `drivers/homey.py`).
+  It reads the meter, solar and batteries through drivers (`app/bridge/drivers/`), asks
   `/api/v1/stap` and `/api/v1/status`, checks the answer in `app/bridge/safety.py` and commands the batteries. It is
   trial unless `BRIDGE_LIVE=1`, and live it applies the last commands to fresh figures every minute; its config comes from `GET /api/v1/bridge` (`app/bridgeconf.py`, set in the Start tab).
   In the compose file it is a profile (`COMPOSE_PROFILES=bridge`). Guide: `docs/bridge.md`. The safety rules exist in JavaScript and Python and are pinned by `tests/cases/safety/`.

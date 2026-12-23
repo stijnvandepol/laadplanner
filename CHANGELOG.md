@@ -15,6 +15,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `LAADPLANNER_VERSION` in `.env`; `BRIDGE_TOKEN` falls back to `DASHBOARD_TOKEN`.
 - **Choose what the AI gets**: per item on the Week tab, with a view of exactly what is sent. What is not shared is not
   adjusted by Claude either. Everything stays shared until you change it. `GET`/`POST /api/ai`, `GET /api/ai/voorbeeld`.
+- **Devices from Homey** (bridge): meter, solar and battery through the local Web API of a Homey Pro, with search.
+- **Sessy, Zendure, Indevolt and Anker SOLIX** directly (bridge), from the makers' own API descriptions. A battery without a
+  countdown is handed back to its own control (or told 0 W) on stop and on trial; AUTO can be left to the battery itself.
+  None of them has run on real hardware yet.
 - **More meters for the bridge:** Marstek CT003 and CT002 directly (`marstek_ct`), YouLess LS120, Shelly Pro 3EM and 3EM,
   SlimmeLezer, and any reader that passes on the raw P1 telegram. The Start tab names devices instead of drivers and says
   what to switch on. None of them has run on real hardware yet.
