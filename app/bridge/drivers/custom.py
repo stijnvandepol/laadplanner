@@ -248,7 +248,7 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
 
     def build(settings):
         inner = cls(settings)
-        return inner, _role(getattr(inner, 'ROLE', role))
+        return inner, _role(getattr(inner, 'ROLE', role)), bool(getattr(inner, 'own_auto', False))
 
     class Guarded(Driver):
         ROLE = role
@@ -261,7 +261,7 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
         def __init__(self, settings: dict):
             super().__init__(settings)
             self._slot = _Slot(cls.__name__)
-            self._inner, self.ROLE = class_slot.run(build, dict(self.settings))
+            self._inner, self.ROLE, self.own_auto = class_slot.run(build, dict(self.settings))
             if holds is None:  # a role chosen by the settings (as generic_http) decides the safe default too
                 self.HOLDS_LAST_POWER = self.ROLE == 'battery'
 
@@ -283,6 +283,12 @@ def guarded(cls: type[Driver], info: dict | None = None) -> type[Driver]:
 
         def set_power(self, watt: int) -> None:
             self._slot.run(self._inner.set_power, to_watt(watt))
+
+        def set_auto(self) -> None:
+            self._slot.run(self._inner.set_auto)
+
+        def release(self) -> None:
+            self._slot.run(self._inner.release)
 
     Guarded.__name__ = Guarded.__qualname__ = f'Guarded{cls.__name__}'
     return Guarded

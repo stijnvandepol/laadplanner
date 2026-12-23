@@ -210,7 +210,15 @@
     const knoppen = el('div', { className: 'knoppen' }, test, el('span', { className: 'kaart-sub', textContent: t('bt.test_noot') }));
     if (o.d.zoeken) {
       const zoek = el('button', { type: 'button', className: 'knop bt-knop', textContent: t('bt.zoek') });
-      zoek.addEventListener('click', () => { uitSoort = 'zoek'; voerUit({ soort: 'zoek', driver: o.driver }, status, uit, r => toonGevonden(uit, r, o.hostVeld)); });
+      zoek.addEventListener('click', () => {
+        uitSoort = 'zoek';
+        const taak = { soort: 'zoek', driver: o.driver };
+        if (o.d.zoek_met) {                 // this search needs the address and key that are in the form
+          const nu = o.lees();
+          Object.assign(taak, { slot: o.slot, settings: (nu && nu.settings) || {} }, o.naam ? { naam: o.naam } : {});
+        }
+        voerUit(taak, status, uit, r => toonGevonden(uit, r, o.hostVeld));
+      });
       knoppen.append(zoek);
     }
     kinderen.push(knoppen, status, uit);

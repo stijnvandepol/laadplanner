@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from bridge.drivers import MAX_FOUND, MAX_WATT, READ_KEYS, REGISTRY, ROLES, Driver, DriverError, scrub
+from bridge.drivers import MAX_FOUND, MAX_WATT, READ_KEYS, REGISTRY, ROLES, Driver, DriverError, scrub, search_info
 
 MASK = '***'
 MAX_ITEMS = 8
@@ -33,7 +33,9 @@ MAX_ERROR_FILE = 200
 MAX_ERROR_TEXT = 300
 MAX_VERSION = 40
 # what the built-in drivers use, plus the three kinds a custom driver may use
-KINDS = frozenset({f['kind'] for cls in REGISTRY.values() for f in cls.describe()} | {'text', 'number', 'password'})
+KINDS = frozenset(
+    {f['kind'] for cls in REGISTRY.values() for f in cls.describe()} | {'text', 'number', 'password', 'bool'}
+)
 
 
 class Invalid(ValueError):
@@ -66,7 +68,7 @@ def catalogue(source: Any = None) -> dict[str, dict]:
                 }
     for name, cls in REGISTRY.items():
         out[name] = {'rol': cls.ROLE, 'velden': cls.describe(), 'verified': bool(cls.TESTED), 'eigen': False,
-                     'zoeken': _searches(cls)}
+                     'zoeken': _searches(cls), **search_info(cls)}
     return dict(sorted(out.items()))
 
 
@@ -435,6 +437,31 @@ MAX_MS = 600_000
 MAX_READING = 1e9
 
 
+def _job_item(payload: dict, driver: Any) -> tuple[str, dict]:
+    slot = payload.get('slot')
+    if slot not in SLOT_ROLE:
+        raise Invalid('Test: slot moet meter, zon of accus zijn')
+    name = payload.get('naam')
+    if name is not None and (not isinstance(name, str) or not NAME.fullmatch(name)):
+        raise Invalid('Test: naam moet kleine letters, cijfers en streepjes zijn')
+    item = {'driver': driver, 'settings': payload.get('settings') if payload.get('settings') is not None else {}}
+    if not isinstance(item['settings'], dict):
+        raise Invalid('Test: instellingen hebben een onbekend formaat')
+    if name is not None:
+        item['naam'] = name
+    return slot, item
+
+
+def _restored(item: dict, slot: str, stored: dict | None) -> dict:
+    """The item with every '***' put back from the saved device of the same slot, name and driver."""
+    restored = restore_masked({'meter': item} if slot == 'meter' else {slot: [item]}, stored)
+    return restored['meter'] if slot == 'meter' else restored[slot][0]
+
+
+def cat_label(cat: dict, driver: str, key: str) -> str:
+    return next((f['label'] for f in cat[driver]['velden'] if f['key'] == key), key)
+
+
 def job_request(payload: Any, stored: dict | None, custom: Any = None) -> dict:
     """A job from the dashboard, checked: {'soort', 'driver', 'slot', 'settings', 'verberg'}. A test is validated as
     ``clean`` validates a device of that slot (role, settings, a built-in's own checks); a '***' is restored from the
@@ -450,21 +477,25 @@ def job_request(payload: Any, stored: dict | None, custom: Any = None) -> dict:
             raise Invalid('Zoeken: onbekende driver')
         if not cat[driver].get('zoeken'):
             raise Invalid(f'Zoeken: driver {driver} kan niet naar apparaten zoeken')
-        return {'soort': 'zoek', 'driver': driver, 'slot': None, 'settings': {}, 'verberg': []}
-    slot = payload.get('slot')
-    if slot not in SLOT_ROLE:
-        raise Invalid('Test: slot moet meter, zon of accus zijn')
-    name = payload.get('naam')
-    if name is not None and (not isinstance(name, str) or not NAME.fullmatch(name)):
-        raise Invalid('Test: naam moet kleine letters, cijfers en streepjes zijn')
-    item = {'driver': driver, 'settings': payload.get('settings') if payload.get('settings') is not None else {}}
-    if name is not None:
-        item['naam'] = name
+        needed = cat[driver].get('zoek_met')
+        if not needed:
+            return {'soort': 'zoek', 'driver': driver, 'slot': None, 'settings': {}, 'verberg': []}
+        slot, item = _job_item(payload, driver)
+        if _changed_with_secret(stored, slot, item):
+            raise Invalid(SECRET_RETYPE)
+        item = _restored(item, slot, stored)
+        given = {k: str(item['settings'].get(k) or '').strip() for k in needed}
+        missing = [k for k, v in given.items() if not v]
+        if missing:
+            raise Invalid(f'Zoeken: vul eerst {", ".join(cat_label(cat, driver, k) for k in missing)} in')
+        hide = _secret_keys(driver, cat)
+        verberg = sorted({given[k] for k in given if k in hide}, key=len, reverse=True)
+        return {'soort': 'zoek', 'driver': driver, 'slot': None, 'settings': given, 'verberg': verberg}
+    slot, item = _job_item(payload, driver)
+    name = item.get('naam')
     if _changed_with_secret(stored, slot, item):  # a saved password never goes to a changed device (a new address)
         raise Invalid(SECRET_RETYPE)
-    wrapped = {'meter': item} if slot == 'meter' else {slot: [item]}
-    restored = restore_masked(wrapped, stored)
-    item = restored['meter'] if slot == 'meter' else restored[slot][0]
+    item = _restored(item, slot, stored)
     driver, values = _driver(item, slot, 'Test', cat)
     known = _fields(driver, cat)
     hide = _secret_keys(driver, cat) | _was_secret(stored, slot, name, driver)

@@ -146,6 +146,12 @@ class Driver:
     # True for a battery that keeps its last power until told otherwise (no expiry of its own). The bridge sends it
     # a 0 W hold when it stops, when the dashboard switches it to trial and when the battery leaves the configuration.
     HOLDS_LAST_POWER = False
+    # A search that needs settings first (an address and a key): their keys, and the setting the chosen device fills.
+    SEARCH_SETTINGS: tuple[str, ...] = ()
+    FOUND_FIELD = 'host'
+    # True when the user chose the battery's own zero on the meter for AUTO (``set_auto``), instead of the bridge
+    # following the house
+    own_auto = False
 
     def __init__(self, settings: dict):
         self.settings = dict(settings or {})
@@ -168,9 +174,20 @@ class Driver:
         """Batteries only: + = charging, - = discharging, 0 = hold."""
         raise DriverError('this driver cannot set power')
 
+    def set_auto(self) -> None:
+        """Batteries with a regulation of their own: hand control back to it."""
+        raise DriverError('this driver has no control of its own to go back to')
+
+    def release(self) -> None:
+        """Called when a battery is no longer commanded (stop, trial, removed). A battery with its own regulation
+        overrides this with ``set_auto``; else it is told 0 W, so it does not keep its last power."""
+        self.set_power(0)
+
     @classmethod
-    def discover(cls) -> list[dict] | None:
-        """Devices of this kind found on the local network as ``[{'naam': str, 'host': str, 'info': str}]`` (at most
+    def discover(cls, settings: dict | None = None) -> list[dict] | None:
+        """``settings`` only for a driver with SEARCH_SETTINGS.
+
+        Devices of this kind found on the local network as ``[{'naam': str, 'host': str, 'info': str}]`` (at most
         MAX_FOUND, bounded in time), or None when the driver cannot search. Never writes to a device."""
         return None
 
@@ -179,22 +196,34 @@ def field(key: str, label: str, kind: str = 'text', default=None, required: bool
     return {'key': key, 'label': label, 'kind': kind, 'default': default, 'required': required}
 
 
+from .anker import AnkerSolix  # noqa: E402
 from .generic_http import GenericHttp  # noqa: E402
 from .homewizard_p1 import HomeWizardP1  # noqa: E402
+from .homey import HomeyBattery, HomeyMeter, HomeySolar  # noqa: E402
+from .indevolt import Indevolt  # noqa: E402
 from .marstek_ct import MarstekCt  # noqa: E402
 from .marstek_udp import MarstekUdp  # noqa: E402
 from .meters_http import EsphomeP1, ShellyEm, YouLess  # noqa: E402
 from .p1_telegram import P1Telegram  # noqa: E402
+from .sessy import Sessy  # noqa: E402
+from .zendure import Zendure  # noqa: E402
 
 REGISTRY: dict[str, type[Driver]] = {
+    'anker_solix': AnkerSolix,
     'esphome_p1': EsphomeP1,
     'generic_http': GenericHttp,
     'homewizard_p1': HomeWizardP1,
+    'homey_battery': HomeyBattery,
+    'homey_meter': HomeyMeter,
+    'homey_solar': HomeySolar,
+    'indevolt': Indevolt,
     'marstek_ct': MarstekCt,
     'marstek_udp': MarstekUdp,
     'p1_telegram': P1Telegram,
+    'sessy': Sessy,
     'shelly_em': ShellyEm,
     'youless': YouLess,
+    'zendure': Zendure,
 }
 
 
@@ -220,6 +249,16 @@ def _searches(cls: type[Driver]) -> bool:
     return getattr(cls.discover, '__func__', None) is not Driver.discover.__func__
 
 
+def search_info(cls: type[Driver]) -> dict:
+    """What the dashboard needs to know for a search that is not just "find an address"."""
+    out = {}
+    if getattr(cls, 'SEARCH_SETTINGS', ()):
+        out['zoek_met'] = list(cls.SEARCH_SETTINGS)
+    if getattr(cls, 'FOUND_FIELD', 'host') != 'host':
+        out['vult'] = cls.FOUND_FIELD
+    return out
+
+
 def catalogue(reg: dict[str, type[Driver]] | None = None) -> dict[str, dict]:
     """Per driver: role, verified on hardware, custom or built-in, its settings fields and whether it can search."""
     reg = registry() if reg is None else reg
@@ -230,6 +269,7 @@ def catalogue(reg: dict[str, type[Driver]] | None = None) -> dict[str, dict]:
             'eigen': name not in REGISTRY,
             'velden': cls.describe(),
             'zoeken': _searches(cls),
+            **search_info(cls),
         }
         for name, cls in sorted(reg.items())
     }

@@ -86,6 +86,7 @@
   const SLOT_ROL = { meter: 'meter', zon: 'solar', accus: 'battery' };
   let bridgeMelding = '';
   let formBezet = false;   // the bridge form holds something unsaved or a test result
+  let homeyRijen = [];     // the rows of the form, to share the address and key of one Homey
   // naam is the label shown; slotNaam the name in the config (zon-1, a battery name; null for the meter), sent with a test
   // voorkeur: the driver that is chosen beforehand when nothing is saved for this slot (the wizard's battery preset)
   function driverRij(slot, drivers, huidig, naam, id, slotNaam, voorkeur) {
@@ -112,6 +113,12 @@
         const bewaard = huidig && huidig.driver === select.value && huidig.settings ? huidig.settings[f.key] : undefined;
         // a masked value ('***') never goes into a number input: the browser would blank it and the save would drop it
         const verborgen = bewaard === '***';
+        if (f.kind === 'bool') {                 // a tick: 'ja' is stored, unticked is left out
+          const vink = el('input', { id: id + '-' + f.key, type: 'checkbox', checked: bewaard === 'ja' });
+          invoer[f.key] = { veld: vink, kind: f.kind };
+          const sleutel = 'bt.label.' + select.value + '.' + f.key, tekstje = t(sleutel);
+          return el('label', { className: 'vinkje', for: vink.id }, vink, ' ' + (tekstje === sleutel ? f.label : tekstje));
+        }
         const soort = f.kind === 'password' || verborgen ? 'password' : (f.kind === 'number' ? 'number' : 'text');
         const veld = el('input', { id: id + '-' + f.key, type: soort, required: Boolean(f.required),
           autocomplete: soort === 'password' ? 'new-password' : 'off', placeholder: f.default != null ? String(f.default) : '' });
@@ -127,7 +134,7 @@
       const uitleg = 'bt.uitleg.' + select.value;   // what to switch on in the app of this device
       if (d && !d.eigen && t(uitleg) !== uitleg) velden.prepend(el('p', { className: 'tekst', textContent: t(uitleg) }));
       tools = d ? BT.gereedschap({ slot, rol, naam: slotNaam || null, driver: select.value, d, lees: () => lees(),
-        hostVeld: () => (invoer.host && invoer.host.veld.isConnected ? invoer.host.veld : null) }) : null;
+        hostVeld: () => { const v = invoer[d.vult || 'host']; return v && v.veld.isConnected ? v.veld : null; } }) : null;
       gereedschap.replaceChildren(...(tools ? [tools] : []));
     };
     const lees = () => {
@@ -135,6 +142,7 @@
       if (weg && select.value === weg) return { driver: weg, settings: { ...huidig.settings } };   // the server restores '***' or names the driver
       const settings = {};
       for (const [k, { veld, kind }] of Object.entries(invoer)) {
+        if (kind === 'bool') { if (veld.checked) settings[k] = 'ja'; continue; }
         const v = veld.value.trim();
         if (v === '') continue;
         settings[k] = kind === 'number' && !isNaN(Number(v)) ? Number(v) : v;
@@ -142,6 +150,17 @@
       return { driver: select.value, settings };
     };
     select.addEventListener('change', teken); teken();
+    // the same Homey for every device: what is typed once fills the empty fields of the other Homey rows
+    velden.addEventListener('input', e => {
+      const veld = e.target, sleutel = veld && veld.id ? veld.id.slice(id.length + 1) : '';
+      if (!select.value.startsWith('homey_') || !['host', 'api_key'].includes(sleutel)) return;
+      veld.dataset.zelf = 'ja';
+      for (const ander of homeyRijen) {
+        const doel = ander.veld(sleutel);
+        if (doel && doel !== veld && !doel.dataset.zelf && ander.homey()) doel.value = veld.value;
+      }
+    });
+    homeyRijen.push({ veld: sleutel => (invoer[sleutel] ? invoer[sleutel].veld : null), homey: () => select.value.startsWith('homey_') });
     const kop = el('label', { for: select.id, className: 'bridge-kop', textContent: naam });
     return { el: el('div', { className: 'bridge-rij' }, kop, select, velden, gereedschap), lees };
   }
@@ -195,6 +214,7 @@
     try { d = await haal('/api/bridge'); }
     catch (e) { return stap(nr, null, 'start.bridge_kop', tekst('start.bridge_niet_beschikbaar')); }   // never takes the tab down
     const cfg = d.config || {};
+    homeyRijen = [];
     const meter = driverRij('meter', d.drivers, cfg.meter, t('start.bridge_meter'), 'br-meter', null, voorkeur.meter);
     const accus = d.accus.map((naam, i) => {
       const huidig = (cfg.accus || []).find(a => a.naam === naam);

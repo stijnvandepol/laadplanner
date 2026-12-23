@@ -97,11 +97,12 @@ def build_drivers(config: dict | None) -> dict:
     }
 
 
-def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[str]]:
+def battery_configs(config: dict | None, drivers: dict | None = None) -> tuple[list[safety.BatteryCfg], list[str]]:
     """The batteries to command, and a report per configured battery that has no limits in the container.
 
-    The bridge always uses method 'follow' (AUTO done by the bridge in passive mode): a battery's own AUTO cannot be
-    carried out, so a 'native' method is refused with ConfigError. Reserve and power limit come from the container
+    AUTO is done by the bridge ('follow'), unless the driver says the user chose the battery's own zero on the meter
+    (``own_auto``): then 'native'. A 'native' method from the container is refused with ConfigError.
+    Reserve and power limit come from the container
     (the household profile), never from defaults here."""
     config = config or {}
     minimum, limit = config.get('min') or {}, config.get('max_w') or {}
@@ -119,7 +120,9 @@ def battery_configs(config: dict | None) -> tuple[list[safety.BatteryCfg], list[
             problems.append(f'{name}: staat niet (meer) in het profiel van de container, niet aangestuurd')
             continue
         phase = phases.get(name)  # absent from an older container: unknown
-        out.append(safety.BatteryCfg(name, min_pct, max_w, 'follow', phase if phase in (1, 2, 3) else 0))
+        driver = ((drivers or {}).get('accus') or {}).get(name)
+        way = 'native' if getattr(driver, 'own_auto', False) else 'follow'
+        out.append(safety.BatteryCfg(name, min_pct, max_w, way, phase if phase in (1, 2, 3) else 0))
     return out, problems
 
 
@@ -188,8 +191,8 @@ _save = save_state
 
 
 def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list[str]:
-    """Send one 0 W hold to each named battery whose driver keeps its last power (``HOLDS_LAST_POWER``). A failure is
-    reported, never raised. Returns the names that were held."""
+    """Release each named battery whose driver keeps its last power (``HOLDS_LAST_POWER``): back to its own control
+    when it has one, else 0 W. A failure is reported, never raised. Returns the names that were released."""
     reporter = _Cycle(state, now, True)
     held = []
     for name in names:
@@ -197,13 +200,13 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list
         if driver is None or not getattr(driver, 'HOLDS_LAST_POWER', False):
             continue
         try:
-            driver.set_power(0)
+            driver.release()
         except Exception as e:  # noqa: BLE001 - one battery failing does not stop the others
             reporter.report(f'{name} niet op 0 W gezet ({why}): {_describe(e)}')
             continue
         held.append(name)
         state.sent[name] = 0
-        log.info('%s held at 0 W (%s)', name, why)
+        log.info('%s released (%s)', name, why)
     return held
 
 
@@ -225,7 +228,7 @@ def run_cycle(
             hold_batteries(accus, list(accus), state, now, 'dashboard zet sturen uit')
 
     try:
-        batteries, problems = battery_configs(config)
+        batteries, problems = battery_configs(config, drivers)
     except ConfigError as e:
         cycle.report(_describe(e))
         _save(state)
@@ -431,10 +434,18 @@ def run_cycle(
         if command is None:  # only a 'native' battery skips a step, and the bridge has none
             continue
         try:
-            if command.kind != 'power':
-                raise DriverError(f'command {command.kind} is not available in the bridge')
-            if cycle.live:
-                accus.get(cfg.name, _Broken('no driver')).set_power(command.power_w)
+            driver = accus.get(cfg.name, _Broken('no driver'))
+            if command.kind == 'native_auto':
+                if cycle.live and not (refresh and previous.get(cfg.name) == 'AUTO'):
+                    driver.set_auto()
+                    state.sent.pop(cfg.name, None)
+            elif cycle.live:
+                # a battery without a countdown keeps what it was told: the same again every minute is only traffic
+                same = (
+                    refresh and previous.get(cfg.name) == command.action and state.sent.get(cfg.name) == command.power_w
+                )
+                if not (same and getattr(driver, 'HOLDS_LAST_POWER', False)):
+                    driver.set_power(command.power_w)
                 state.sent[cfg.name] = command.power_w
             previous[cfg.name] = command.action
             done.append(f'{cfg.name} {command.action}{command.note}')

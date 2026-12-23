@@ -608,6 +608,24 @@ class Status(Base):
             self.quiet()
         self.assertEqual(self.b2.powers, [-553])  # its half of the house (1229 W) again, more than the 450 W before
 
+    def test_a_battery_with_its_own_zero_on_the_meter(self):
+        self.b2.own_auto = True
+        self.b2.autos = 0
+        self.b2.set_auto = lambda: setattr(self.b2, 'autos', self.b2.autos + 1)
+        orders = [{'naam': 'accu-1', 'actie': 'VASTHOUDEN'}, {'naam': 'accu-2', 'actie': 'AUTO'}]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.quiet()
+        self.quiet()
+        self.assertEqual((self.b2.autos, self.b2.powers), (1, []))  # handed over once, never told a power
+
+    def test_a_battery_without_a_countdown_is_not_told_the_same_every_minute(self):
+        self.b1.HOLDS_LAST_POWER = True
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.b1.reading = battery(60, 2000)
+        self.meter.reading = meter(2500)  # the meter moved along: it is alive
+        self.quiet()
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], [-800]))
+
     def test_no_refresh_in_trial_or_before_the_first_step(self):
         self.quiet()
         self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
