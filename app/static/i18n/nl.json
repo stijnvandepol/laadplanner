@@ -27,7 +27,7 @@
   "plansoc.kop": "Accu-inhoud volgens plan",
   "plansoc.sub": "gemeten (afgelopen 12 uur) en gepland",
   "energie.kop": "Verbruik en zon",
-  "energie.sub": "voorspelling per kwartier",
+  "energie.sub": "gemeten (afgelopen 12 uur) en voorspeld",
   "dag.vorige": "Vorige dag",
   "dag.datum": "Datum",
   "dag.volgende": "Volgende dag",

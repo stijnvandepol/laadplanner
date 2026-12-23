@@ -126,21 +126,30 @@
     const vspVanaf = S.findIndex(s => s[7]);
     const scheiding = vspVanaf > 0 ? { t: T[vspVanaf], label: t('nu.voorspelde_prijzen') } : null;
     $('plan-sub').textContent = t('nu.plan_sub', { tijd: fTijd.format(new Date(plan.gemaakt)), uren: Math.round(S.length / 4) });
+
+    // one time axis for the three charts: the last 12 hours as measured, then the plan. Every quarter gets a place,
+    // also one without a measurement, so the charts line up exactly and the crosshair lands on the same moment.
+    const gemetenOp = new Map((d.recent || []).map(r => [tijdVan(r.t), r]));
+    const eerder = [...gemetenOp.keys()].filter(x => x < T[0]);
+    const TV = [];
+    if (eerder.length) for (let x = Math.min(...eerder); x < T[0]; x += KW) TV.push(x);
+    const TR = TV.concat(T);
+    const toen = k => TV.map(x => { const r = gemetenOp.get(x); return r && r[k] != null ? r[k] : null; });
+    const straks = i => S.map(s => s[i]);
+    const inKw = w => w.map(x => x == null ? null : x / 1000);
+
     G.lijn($('g-plan-prijs'), {
-      titel: t('plan.kop'), tijden: T, groep: 'nu', nu: Date.now(), scheiding,
-      series: [{ naam: t('serie.prijs'), kleur: 'var(--s1)', waarden: S.map(s => s[4]), trap: true }],
-      band: bandVoor(S.map(s => s[1])), fmt: ct, asFmt: v => nl(v * 100, 0) + ' ct', hoogte: 220,
+      titel: t('plan.kop'), tijden: TR, groep: 'nu', nu: Date.now(), scheiding,
+      series: [{ naam: t('serie.prijs'), kleur: 'var(--s1)', waarden: toen('prijs').concat(straks(4)), trap: true }],
+      band: bandVoor(toen('actie').concat(straks(1))), fmt: ct, asFmt: v => nl(v * 100, 0) + ' ct', hoogte: 220,
     });
 
-    // gemeten (afgelopen 12 uur) en gepland op een tijdlijn
-    const recent = (d.recent || []).filter(r => tijdVan(r.t) < T[0]);
-    const TR = recent.map(r => tijdVan(r.t)).concat(T);
-    const gemeten = recent.map(r => {
-      const w = Object.values(r.accus || {}).map(a => a.soc).filter(v => v != null);
+    const gemeten = TV.map(x => {
+      const w = Object.values((gemetenOp.get(x) || {}).accus || {}).map(a => a.soc).filter(v => v != null);
       return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null;
     }).concat(T.map(() => null));
-    const gepland = recent.map(() => null).concat(S.map(s => s[3]));
-    if (recent.length) gemeten[recent.length] = gepland[recent.length];   // aansluiten
+    const gepland = TV.map(() => null).concat(straks(3));
+    if (TV.length) gemeten[TV.length] = gepland[TV.length];   // aansluiten
     G.lijn($('g-plan-soc'), {
       titel: t('dag.soc'), tijden: TR, groep: 'nu', nu: Date.now(), yMin: 0, yMax: 100,
       series: [
@@ -149,10 +158,10 @@
       ], fmt: pct, hoogte: 190,
     });
     G.lijn($('g-plan-energie'), {
-      titel: t('energie.kop'), tijden: T, groep: 'nu', nu: Date.now(),
+      titel: t('energie.kop'), tijden: TR, groep: 'nu', nu: Date.now(),
       series: [
-        { naam: t('serie.verbruik'), kleur: 'var(--s1)', waarden: S.map(s => s[5] / 1000) },
-        { naam: t('serie.zon'), kleur: 'var(--s2)', waarden: S.map(s => s[6] / 1000), vlak: true, lijn: true },
+        { naam: t('serie.verbruik'), kleur: 'var(--s1)', waarden: inKw(toen('verbruik_w').concat(straks(5))) },
+        { naam: t('serie.zon'), kleur: 'var(--s2)', waarden: inKw(toen('pv_w').concat(straks(6))), vlak: true, lijn: true },
       ], fmt: kw, asFmt: v => nl(v, 1), hoogte: 190,
     });
   }
@@ -199,8 +208,13 @@
     tegels($('tegels-dag'), lijst);
 
     const nu = d.dag === vandaagLokaal() ? Date.now() : null;
+    const zonW = T.map(t => m(t, 'pv_w'));
+    const zonV = T.map(t => v(t, 'pv_w'));
+    // consumption and solar are both power: the same axis, so the two charts can be compared by eye
+    const watt = [verbruikW, verbruikV, zonW, zonV].flat().filter(x => x != null);
+    const asKw = { yMin: Math.min(0, ...watt) / 1000, yMax: Math.max(0, ...watt) * 1.08 / 1000 || 1, hoogte: 200 };
     G.lijn($('g-dag-verbruik'), {
-      titel: t('dag.verbruik'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 210,
+      titel: t('dag.verbruik'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), ...asKw,
       series: [
         { naam: t('serie.werkelijk'), kleur: 'var(--s1)', waarden: verbruikW.map(x => x == null ? null : x / 1000) },
         { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: verbruikV.map(x => x == null ? null : x / 1000) },
@@ -222,10 +236,10 @@
       band: bandVoor(T.map(t => m(t, 'actie'))),
     });
     G.lijn($('g-dag-zon'), {
-      titel: t('dag.zon'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 170,
+      titel: t('dag.zon'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), ...asKw,
       series: [
-        { naam: t('serie.werkelijk'), kleur: 'var(--s2)', waarden: T.map(t => m(t, 'pv_w') == null ? null : m(t, 'pv_w') / 1000), vlak: true, lijn: true },
-        { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: T.map(tt => v(tt, 'pv_w') == null ? null : v(tt, 'pv_w') / 1000) },
+        { naam: t('serie.werkelijk'), kleur: 'var(--s2)', waarden: zonW.map(x => x == null ? null : x / 1000), vlak: true, lijn: true },
+        { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: zonV.map(x => x == null ? null : x / 1000) },
       ],
     });
   }
