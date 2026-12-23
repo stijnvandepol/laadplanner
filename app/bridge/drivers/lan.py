@@ -95,7 +95,9 @@ def request_json(url: str, body=None, method: str | None = None, headers: dict |
         exc.close()
         extra = f' ({hint})' if code in (401, 403) and hint else ''
         raise DriverError(f'device answered with HTTP {code}{extra}') from exc
-    except (OSError, ValueError, http.client.HTTPException) as exc:
+    except ValueError as exc:  # its text may hold a header, and so a key
+        raise DriverError('device not reachable: the address or a setting is not valid') from exc
+    except (OSError, http.client.HTTPException) as exc:
         raise DriverError(f'device not reachable: {exc}') from exc
     if not raw.strip():
         return None

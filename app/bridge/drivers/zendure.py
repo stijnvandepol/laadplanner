@@ -3,7 +3,7 @@
 From Zendure's own description (github.com/Zendure/zenSDK, looked up 23 Dec 2026):
 
 * ``GET /properties/report``: ``sn`` and ``properties`` with ``electricLevel`` (%), ``gridInputPower`` (W taken in on
-  the AC side), ``outputHomePower`` (W given out there), ``hyperTmp`` (0.1 K).
+  the AC side), ``outputHomePower`` (W given out there), ``hyperTmp`` (0.1 K); ``packData[].maxTemp`` per battery pack.
 * ``POST /properties/write`` with ``sn`` and ``properties``: ``acMode`` 1 = charge, 2 = deliver, ``inputLimit`` /
   ``outputLimit`` in W. ``smartMode`` 1 keeps them out of the flash memory.
 
@@ -31,6 +31,7 @@ class Zendure(Driver):
         super().__init__(settings)
         self.base = f'http://{host_of(self.settings, "zendure")}'
         self._sn: str | None = None
+        self._packs: list = []
 
     @classmethod
     def describe(cls) -> list[dict]:
@@ -42,12 +43,15 @@ class Zendure(Driver):
         if not isinstance(props, dict):
             raise DriverError('this does not answer like a SolarFlow: is its local API on?')
         self._sn = str(data.get('sn') or '') or self._sn
+        self._packs = data.get('packData') if isinstance(data.get('packData'), list) else []
         return props
 
     def read(self) -> dict:
         p = self._report()
         taken, given = number(p.get('gridInputPower')), number(p.get('outputHomePower'))
-        heat = number(p.get('hyperTmp'))
+        # the coldest battery pack decides about charging in frost; hyperTmp is the enclosure
+        packs = [number(x.get('maxTemp')) for x in self._packs if isinstance(x, dict)]
+        heat = min((x for x in packs if x), default=None) or number(p.get('hyperTmp'))
         return {
             'soc': number(p.get('electricLevel')),
             'w': None if taken is None or given is None else taken - given,

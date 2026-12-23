@@ -146,7 +146,11 @@ def decide(
             cfg.min_pct > HARDWARE_MIN_PCT
             and now.soc is not None
             and now.soc <= cfg.min_pct
-            and (action == 'ONTLADEN' or (action == 'AUTO' and demand_w > 0))
+            and (
+                action == 'ONTLADEN'
+                # a battery's own zero on the meter hides what the house takes: the meter minus the batteries tells
+                or (action == 'AUTO' and (demand_w > 0 or (cfg.method == 'native' and (house_w or 0) > 0)))
+            )
         )
 
     # follow the house: what the house needs now = the meter minus what the batteries do (+ = charging)

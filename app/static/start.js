@@ -150,17 +150,23 @@
       return { driver: select.value, settings };
     };
     select.addEventListener('change', teken); teken();
-    // the same Homey for every device: what is typed once fills the empty fields of the other Homey rows
+    // the same Homey for every device: what is typed once goes to the other Homey rows that are still empty, also to
+    // one where Homey is chosen afterwards. A saved value is never replaced.
+    const eigen = { veld: sleutel => (invoer[sleutel] ? invoer[sleutel].veld : null), homey: () => select.value.startsWith('homey_') };
+    const overnemen = (doel, bron) => {
+      if (doel && bron && doel !== bron && bron.value && bron.value !== '***' && (!doel.value || doel.meegenomen)) { doel.value = bron.value; doel.meegenomen = true; }
+    };
     velden.addEventListener('input', e => {
       const veld = e.target, sleutel = veld && veld.id ? veld.id.slice(id.length + 1) : '';
-      if (!select.value.startsWith('homey_') || !['host', 'api_key'].includes(sleutel)) return;
-      veld.dataset.zelf = 'ja';
-      for (const ander of homeyRijen) {
-        const doel = ander.veld(sleutel);
-        if (doel && doel !== veld && !doel.dataset.zelf && ander.homey()) doel.value = veld.value;
-      }
+      if (!eigen.homey() || !['host', 'api_key'].includes(sleutel)) return;
+      veld.meegenomen = false;
+      for (const ander of homeyRijen) if (ander !== eigen && ander.homey()) overnemen(ander.veld(sleutel), veld);
     });
-    homeyRijen.push({ veld: sleutel => (invoer[sleutel] ? invoer[sleutel].veld : null), homey: () => select.value.startsWith('homey_') });
+    select.addEventListener('change', () => {
+      if (!eigen.homey()) return;
+      for (const ander of homeyRijen) if (ander !== eigen && ander.homey()) for (const k of ['host', 'api_key']) overnemen(eigen.veld(k), ander.veld(k));
+    });
+    homeyRijen.push(eigen);
     const kop = el('label', { for: select.id, className: 'bridge-kop', textContent: naam });
     return { el: el('div', { className: 'bridge-rij' }, kop, select, velden, gereedschap), lees };
   }

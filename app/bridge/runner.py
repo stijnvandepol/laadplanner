@@ -30,6 +30,7 @@ entry point also calls it on a graceful stop).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import UTC, datetime
 
@@ -192,20 +193,33 @@ _save = save_state
 
 def hold_batteries(drivers: dict, names, state, now: datetime, why: str) -> list[str]:
     """Release each named battery whose driver keeps its last power (``HOLDS_LAST_POWER``): back to its own control
-    when it has one, else 0 W. A failure is reported, never raised. Returns the names that were released."""
+    when it has one, else 0 W. Only batteries this bridge has commanded (``state.previous``, or still waiting to be
+    released). When the hand back fails it is told 0 W; when that fails too it is tried again every minute
+    (``state.releasing``). A failure is reported, never raised. Returns the names that were released."""
     reporter = _Cycle(state, now, True)
     held = []
     for name in names:
         driver = (drivers or {}).get(name)
         if driver is None or not getattr(driver, 'HOLDS_LAST_POWER', False):
             continue
+        if name not in state.previous and name not in state.releasing:
+            continue
         try:
             driver.release()
         except Exception as e:  # noqa: BLE001 - one battery failing does not stop the others
-            reporter.report(f'{name} niet op 0 W gezet ({why}): {_describe(e)}')
-            continue
+            error = _describe(e)
+            try:
+                driver.set_power(0)
+            except Exception:  # noqa: BLE001
+                state.releasing.add(name)
+                reporter.report(f'{name} niet op 0 W gezet ({why}): {error}')
+                continue
+            reporter.report(f'{name} niet teruggegeven aan zichzelf, op 0 W gezet ({why}): {error}')
         held.append(name)
-        state.sent[name] = 0
+        state.releasing.discard(name)
+        state.previous.pop(name, None)
+        state.sent.pop(name, None)
+        state.native.discard(name)
         log.info('%s released (%s)', name, why)
     return held
 
@@ -226,6 +240,10 @@ def run_cycle(
         # a live bridge that the dashboard just switched to trial leaves no battery on its last power
         if live and steer_before is not False and state.steer is False:
             hold_batteries(accus, list(accus), state, now, 'dashboard zet sturen uit')
+
+    if live and state.releasing:
+        hold_batteries(accus, sorted(state.releasing), state, now, 'nog vrij te geven')
+        _save(state)
 
     try:
         batteries, problems = battery_configs(config, drivers)
@@ -387,7 +405,12 @@ def run_cycle(
         net_w=meter['net_w'],
         phases_a=phases,
         batteries=[
-            (cfg, safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']), previous.get(cfg.name))
+            (
+                cfg,
+                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']),
+                # its own zero on the meter is told again until that was confirmed once
+                None if cfg.method == 'native' and cfg.name not in state.native else previous.get(cfg.name),
+            )
             for cfg, r in measured
         ],
         answer=answer,
@@ -436,9 +459,16 @@ def run_cycle(
         try:
             driver = accus.get(cfg.name, _Broken('no driver'))
             if command.kind == 'native_auto':
-                if cycle.live and not (refresh and previous.get(cfg.name) == 'AUTO'):
-                    driver.set_auto()
+                if cycle.live and not (refresh and cfg.name in state.native):
+                    try:
+                        driver.set_auto()
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            driver.set_power(0)  # never left on an old order because its own control is out of reach
+                        raise
+                    state.native.add(cfg.name)
                     state.sent.pop(cfg.name, None)
+                    state.releasing.discard(cfg.name)
             elif cycle.live:
                 # a battery without a countdown keeps what it was told: the same again every minute is only traffic
                 same = (
@@ -447,9 +477,15 @@ def run_cycle(
                 if not (same and getattr(driver, 'HOLDS_LAST_POWER', False)):
                     driver.set_power(command.power_w)
                 state.sent[cfg.name] = command.power_w
+                state.native.discard(cfg.name)
+                state.releasing.discard(cfg.name)
             previous[cfg.name] = command.action
             done.append(f'{cfg.name} {command.action}{command.note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
+            if cycle.live:  # what it does now is unknown: nothing counts as sent, and it counts as commanded
+                state.sent.pop(cfg.name, None)
+                state.native.discard(cfg.name)
+                previous[cfg.name] = 'VASTHOUDEN'
             done.append(f'{cfg.name} MISLUKT')
             cycle.report(f'{cfg.name} aansturen mislukt: {_describe(e)}')
     if cycle.live:

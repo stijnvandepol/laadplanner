@@ -11,7 +11,9 @@
   driver, or the Homey script).
 
 Homey keeps showing the last value of a device whose app has stopped. So a device that Homey marks unavailable is not
-read, and a meter whose power was not updated for METER_STALE_S is refused (a meter changes every few seconds).
+read, and a meter whose power was not updated for METER_STALE_S is refused (a meter changes every few seconds). A
+battery at rest may not change for hours; a power that is not zero and old, or from before the last order and not what
+was ordered, counts as unknown.
 
 Written from Homey's documentation. NOT VERIFIED ON HARDWARE (TESTED = False).
 """
@@ -25,6 +27,8 @@ from . import Driver, DriverError, clean_found, field, number
 from .lan import host_of, phases_of, request_json
 
 METER_STALE_S = 180
+BATTERY_STALE_S = 180  # an older battery power that is not zero is not believed: the fuse check adds it back
+SAME_W = 200
 HINT = 'check the API key and its rights'
 DEVICE_ID = re.compile(r'[A-Za-z0-9-]{8,64}')
 
@@ -43,6 +47,13 @@ def _get(host: str, key: str, device: str = ''):
     return data
 
 
+def _key_of(settings: dict) -> str:
+    key = str(settings.get('api_key') or '').strip()
+    if not key or any(c.isspace() or ord(c) > 126 for c in key):
+        raise DriverError('an API key of Homey is needed')  # without the value: it must not reach a message
+    return key
+
+
 class _Homey(Driver):
     TESTED = False
     SEARCH_SETTINGS = ('host', 'api_key')
@@ -51,10 +62,8 @@ class _Homey(Driver):
     def __init__(self, settings: dict):
         super().__init__(settings)
         self.host = host_of(self.settings, 'Homey')
-        self.key = str(self.settings.get('api_key') or '').strip()
+        self.key = _key_of(self.settings)
         self.device = str(self.settings.get('device') or '').strip()
-        if not self.key or any(c.isspace() or ord(c) > 126 for c in self.key):
-            raise DriverError('an API key of Homey is needed')
         if not DEVICE_ID.fullmatch(self.device):
             raise DriverError('choose a device with Search')
 
@@ -75,7 +84,7 @@ class _Homey(Driver):
         """The devices of this Homey that fit: the name, and the id as the value to fill in."""
         settings = settings or {}
         host = host_of(settings, 'Homey')
-        devices = _get(host, str(settings.get('api_key') or '').strip())
+        devices = _get(host, _key_of(settings))
         found = []
         for key, d in devices.items():
             if not isinstance(d, dict):
@@ -158,6 +167,7 @@ class HomeyBattery(_Homey):
         super().__init__(settings)
         self.own_auto = self.settings.get('eigen_regeling') == 'ja'
         self.own_mode = str(self.settings.get('eigen_stand') or 'device').strip()
+        self._ordered: tuple[datetime, int] | None = None
 
     @classmethod
     def describe(cls) -> list[dict]:
@@ -177,11 +187,19 @@ class HomeyBattery(_Homey):
 
     def read(self) -> dict:
         caps = self._read()
+        power = value(caps, 'measure_power')
+        old = None
+        if power is not None and abs(power) > 50:
+            old = age_s(caps.get('measure_power'))
+            behind = self._ordered is not None and abs(power - self._ordered[1]) > SAME_W
+            behind = behind and old is not None and old > (datetime.now(UTC) - self._ordered[0]).total_seconds()
+            if old is None or old > BATTERY_STALE_S or behind:
+                power = None
         return {
             'soc': value(caps, 'measure_battery'),
-            'w': value(caps, 'measure_power'),
+            'w': power,
             'temp': value(caps, 'measure_temperature'),
-            'silent_s': None,
+            'silent_s': old if power is None else None,
             'noodstroom_w': None,
             'geladen_kwh': value(caps, 'meter_power.charged', 'meter_power.imported'),
             'ontladen_kwh': value(caps, 'meter_power.discharged', 'meter_power.exported'),
@@ -197,12 +215,17 @@ class HomeyBattery(_Homey):
             raise DriverError('the app of this battery has no power control in Homey (target_power)')
         if 'target_power_mode' in caps and caps['target_power_mode'].get('value') != 'homey':
             self._set('target_power_mode', 'homey')
+        self._ordered = (datetime.now(UTC), int(watt))
         self._set('target_power', int(watt))
 
     def set_auto(self) -> None:
         caps = self._read()
         if 'target_power_mode' not in caps:
             raise DriverError('this battery has no control of its own in Homey')
+        known = [v.get('id') for v in caps['target_power_mode'].get('values') or [] if isinstance(v, dict)]
+        if known and self.own_mode not in known:
+            raise DriverError(f'this battery has no mode {self.own_mode}; it knows: {", ".join(map(str, known))}')
+        self._ordered = None
         if caps['target_power_mode'].get('value') != self.own_mode:
             self._set('target_power_mode', self.own_mode)
 

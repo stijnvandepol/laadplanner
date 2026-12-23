@@ -62,7 +62,7 @@ METER_ID, BATTERY_ID = 'aaaaaaaa-meter', 'bbbbbbbb-battery'
 
 
 def homey_devices(meter_age=1, **battery):
-    caps = {'measure_battery': cap(61, 7200), 'measure_power': cap(-300, 7200), 'target_power': cap(0)}
+    caps = {'measure_battery': cap(61, 7200), 'measure_power': cap(-300), 'target_power': cap(0)}
     caps |= {'target_power_mode': cap('device'), 'meter_power.charged': cap(100), 'meter_power.discharged': cap(80)}
     meter = {'measure_power': cap(-500, meter_age), 'measure_current.l1': cap(2.5), 'measure_current.l2': cap(1)}
     meter |= {'measure_power.l1': cap(-575), 'meter_power.consumed': cap(10), 'meter_power.returned': cap(3)}
@@ -105,7 +105,7 @@ class Homey(unittest.TestCase):
     def test_battery_takes_over_and_hands_back(self):
         fake = self.homey(homey_devices())
         battery = self.device(fake, 'homey_battery', BATTERY_ID)
-        self.assertEqual(battery.read()['w'], -300)  # not moving for hours is normal for a battery
+        self.assertEqual(battery.read()['w'], -300)
         battery.set_power(-800)
         path = f'/api/manager/devices/device/{BATTERY_ID}/capability/'
         self.assertEqual(
@@ -128,6 +128,29 @@ class Homey(unittest.TestCase):
         devices[BATTERY_ID]['available'] = False
         with self.assertRaisesRegex(DriverError, 'not available'):
             self.device(fake, 'homey_battery', BATTERY_ID).read()
+
+    def test_an_old_battery_power_is_not_believed(self):
+        for age, watt, want in ((600, 2000, None), (600, 0, 0), (5, 2000, 2000)):
+            with self.subTest(age=age, watt=watt):
+                fake = self.homey(homey_devices(measure_power=cap(watt, age)))
+                self.assertEqual(self.device(fake, 'homey_battery', BATTERY_ID).read()['w'], want)
+
+    def test_a_power_from_before_the_order_is_not_believed(self):
+        fake = self.homey(homey_devices(measure_power=cap(2000, 20)))
+        battery = self.device(fake, 'homey_battery', BATTERY_ID)
+        battery.set_power(0)
+        self.assertIsNone(battery.read()['w'])
+
+    def test_a_mode_the_battery_does_not_have(self):
+        mode = cap('homey') | {'values': [{'id': 'homey'}, {'id': 'self_use'}]}
+        fake = self.homey(homey_devices(target_power_mode=mode))
+        with self.assertRaisesRegex(DriverError, 'self_use'):
+            self.device(fake, 'homey_battery', BATTERY_ID).set_auto()
+
+    def test_a_broken_key_is_not_repeated_in_the_error(self):
+        with self.assertRaises(DriverError) as ctx:
+            HomeyBattery.discover({'host': '127.0.0.1:9', 'api_key': 'SECRET\nKEY'})
+        self.assertNotIn('SECRET', str(ctx.exception))
 
     def test_search_lists_the_devices_that_fit(self):
         fake = self.homey(homey_devices())
@@ -173,8 +196,9 @@ class Sessy(unittest.TestCase):
 
 class Zendure(unittest.TestCase):
     def test_read_and_command(self):
-        props = {'electricLevel': 55, 'gridInputPower': 0, 'outputHomePower': 400, 'hyperTmp': 2981}
-        fake = Fake(self, lambda m, p, b: (200, {'sn': 'ABC', 'properties': props}))
+        props = {'electricLevel': 55, 'gridInputPower': 0, 'outputHomePower': 400, 'hyperTmp': 3011}
+        packs = [{'maxTemp': 2981}, {'maxTemp': 2991}]  # the coldest pack counts, not the enclosure
+        fake = Fake(self, lambda m, p, b: (200, {'sn': 'ABC', 'properties': props, 'packData': packs}))
         driver = make('zendure', {'host': fake.host})
         found = driver.read()
         self.assertEqual((found['soc'], found['w'], found['temp']), (55, -400, 25))

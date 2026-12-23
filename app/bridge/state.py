@@ -27,10 +27,12 @@ class State:
         self.steer: bool | None = None
         self.reported: dict[str, int] = {}
         self.last_report: dict | None = None
+        self.releasing: set[str] = set()  # batteries that still have to be released, tried again every minute
         # not in the file: a restarted bridge begins with a step
         self.orders: dict | None = None  # {'names': [...], 'answer': {...}}: what the refresh every minute applies
         self.sent: dict[str, int] = {}  # battery -> the power it was told last
         self.measured: dict[str, float] = {}  # battery -> the power that was read last
+        self.native: set[str] = set()  # batteries handed to their own zero on the meter
         self.missed: dict[str, int] = {}  # device -> minutes in a row it could not be read
         self.meter_seen: dict | None = None  # the last different meter reading, see runner._frozen
 
@@ -41,6 +43,7 @@ class State:
         self.steer = None
         self.reported = {}
         self.last_report = None
+        self.releasing = set()
 
     def load(self) -> None:
         self._reset()
@@ -74,6 +77,9 @@ class State:
                 for k, v in reported.items()
                 if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
             }
+        releasing = data.get('releasing')
+        if isinstance(releasing, list):
+            self.releasing = {x for x in releasing if isinstance(x, str)}
         last = data.get('last_report')
         if isinstance(last, dict) and isinstance(last.get('t'), str) and isinstance(last.get('text'), str):
             self.last_report = {'t': last['t'], 'text': last['text']}
@@ -87,6 +93,7 @@ class State:
             'steer': self.steer,
             'reported': self.reported,
             'last_report': self.last_report,
+            'releasing': sorted(self.releasing),
         }
         fd, tmp = tempfile.mkstemp(dir=directory, prefix='.bridge-state-', suffix='.tmp')
         try:

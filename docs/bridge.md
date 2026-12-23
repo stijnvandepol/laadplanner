@@ -196,8 +196,8 @@ and pick the device. The key is stored like a password and only ever sent to the
 - **Steering** needs an app that gives the battery `target_power` (Homey 12.13 or newer). The search says for each battery
   whether it can be controlled or only read. The Marstek apps do not offer it: use `marstek_udp` or the Homey script.
 - **Old values.** Homey goes on showing the last value of a device whose app has stopped. A device marked unavailable is
-  not read, and a meter without a new power value for three minutes is refused. Whether that is enough was not tested on a
-  Homey: watch a new setup for a few days on trial.
+  not read, a meter without a new power value for three minutes is refused, and an old battery power that is not zero
+  counts as unknown. Whether that is enough was not tested on a Homey: watch a new setup for a few days on trial.
 - **One boss.** Homey Energy and other apps can set `target_power` too. Let only one of them.
 
 ## Batteries without a countdown
@@ -206,7 +206,8 @@ A Marstek stops by itself when its command is not renewed. Sessy, Zendure, Indev
 `generic_http` do not: **when the bridge or the machine stops without notice they keep their last power** (until they are
 full or empty). On a normal stop, on *trial* and when a battery is removed the bridge releases them: Sessy, Anker and a
 Homey battery go back to their own regulation, the others are told 0 W. Sessy's own description says the setpoint drops
-to 0 when the Sessy loses its network; that does not help when only the bridge stops.
+to 0 when the Sessy loses its network; that does not help when only the bridge stops. Only batteries that the bridge has
+actually commanded are released, and a release that fails is tried again every minute.
 
 With `eigen_regeling` on, *Auto* is left to the battery's own zero on the meter (that needs the maker's own meter). It
 reacts faster than the bridge can, and the bridge then does not limit what it charges from your solar surplus.

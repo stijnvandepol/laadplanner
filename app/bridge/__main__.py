@@ -268,8 +268,8 @@ class Bridge:
             return
         accus = self.drivers.get('accus') or {}
         held = runner.hold_batteries(accus, list(accus), self.state, now, 'bridge stopt')
-        for name in held:
-            self.state.previous[name] = 'VASTHOUDEN'
+        if held:
+            log.info('released at stop: %s', ', '.join(held))
         runner.save_state(self.state)
 
     def tick(self, now: datetime) -> str | None:
