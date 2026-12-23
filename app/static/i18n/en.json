@@ -27,7 +27,7 @@
   "plansoc.kop": "Battery level according to the plan",
   "plansoc.sub": "measured (last 12 hours) and planned",
   "energie.kop": "Consumption and solar",
-  "energie.sub": "forecast per quarter hour",
+  "energie.sub": "measured (last 12 hours) and forecast",
   "dag.vorige": "Previous day",
   "dag.datum": "Date",
   "dag.volgende": "Next day",

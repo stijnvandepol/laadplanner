@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Charts on one scale**: on the tab Nu price, battery level and consumption share one time axis (last 12 hours
+  measured, then the plan); on the tab Dag consumption and solar share one kW axis.
+
 ### Added
 - **Installation wizard** on the tab Start, by itself on an installation that was never connected: link, batteries, home,
   contract, connecting and a live check, ending on trial. The Marstek Venus E is preselected
