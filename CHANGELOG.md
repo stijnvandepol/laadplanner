@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A release that failed is also finished when the battery was removed or replaced in the meantime, and after a restart
+  in trial. A battery that keeps its power and cannot be read is told to stop. A power from Homey that is too old no
+  longer counts as 0 W.
+
 ### Added
 - **Installation wizard** on the tab Start, by itself on an installation that was never connected: link, batteries, home,
   contract, connecting and a live check, ending on trial. The Marstek Venus E is preselected
