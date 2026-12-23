@@ -71,7 +71,9 @@
     return t('bt.tijd.dag', { n: Math.floor(min / 1440) });
   }
   // the text of a driver in the select: a custom driver says so, an untested one too
-  const optieTekst = (naam, d) => naam + (d.eigen ? ' (' + t('bt.eigen_badge') + ')' : d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')');
+  // a built-in driver by the name of the device, a custom one by its own name
+  function driverNaam(naam, d) { const k = 'bt.driver.' + naam, tekst = t(k); return d.eigen || tekst === k ? naam : tekst; }
+  const optieTekst = (naam, d) => driverNaam(naam, d) + (d.eigen ? ' (' + t('bt.eigen_badge') + ')' : d.verified ? '' : ' (' + t('start.bridge_ongetest') + ')');
   // the name of a saved driver that is not among the choices of its slot (not reported now, or another role), else null
   const ontbrekend = (huidig, passend) => (huidig && typeof huidig.driver === 'string' && huidig.driver && !Object.prototype.hasOwnProperty.call(passend || {}, huidig.driver) ? huidig.driver : null);
   // what a failed poll means: a lost login or a lost job at once, anything else (network, server error) after a few
@@ -246,5 +248,5 @@
 
   // the server refused because a saved password would go to a changed device (a test or a save)
   const wachtwoordOpnieuw = tekst => typeof tekst === 'string' && tekst.startsWith(WACHTWOORD_OPNIEUW);
-  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, optieTekst, ontbrekend, pollFout, toonPaneel, gereedschap, paneel, stop, wachtwoordOpnieuw };
+  window.BridgeTools = { eenheid, waarde, tekenRegels, relTijd, driverNaam, optieTekst, ontbrekend, pollFout, toonPaneel, gereedschap, paneel, stop, wachtwoordOpnieuw };
 })();

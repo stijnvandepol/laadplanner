@@ -38,7 +38,7 @@ async function open(o = {}) {
     'GET /api/v1/koppeling': () => ({ json: { url: 'http://192.168.1.20:8095', token: 'tok123' } }),
     'GET /api/v1/ontdek': () => ({ json: { apparaten: s.apparaten, keuze: null, accus: ['accu-1', 'accu-2'] } }),
     'GET /api/bridge': () => ({ json: { ...s.bridge, fouten: [], accus: s.profiel.batteries.map(x => x.name),
-      drivers: { homewizard_p1: { rol: 'meter', velden: [HOST] }, marstek_udp: { rol: 'battery', zoeken: true, velden: [HOST] } } } }),
+      drivers: { homewizard_p1: { rol: 'meter', velden: [HOST] }, marstek_ct: { rol: 'meter', zoeken: true, velden: [HOST] }, marstek_udp: { rol: 'battery', zoeken: true, velden: [HOST] } } } }),
     'POST /api/v1/bridge': body => { s.bridge.config = body; return { json: {} }; },
   });
   for (const f of ['bridge-tools.js', 'start.js', 'wizard.js']) load(b, path.join(APP, 'static', f), { location: b.window.location });
@@ -119,6 +119,23 @@ test('another battery: own figures, and the planner guards the reserve itself', 
   assert.strictEqual(b.server.wizard.accu, null);
 });
 
+test('a battery with modules: the capacity is a choice, and it comes back', async () => {
+  const b = await open();
+  await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
+  assert.strictEqual(b.veld('wiz.modules').length, 0);
+  await b.kies('marstek-venus-a');
+  assert.ok(b.tekst().includes('wiz.let_op.eigen_zon'));
+  await b.zet(b.veld('wiz.modules')[0], '6.36');
+  await b.zet(b.veld('wiz.aansluiting')[0], '1200');
+  await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
+  assert.deepStrictEqual(b.server.saved[0].batteries.map(x => [x.capacity_kwh, x.max_w]), [[6.36, 1200]]);
+  const W = b.window.Wizard, d = { profiel: { ...PROFIEL, batteries: [{ name: 'accu-1', capacity_kwh: 6.36 }] } };
+  assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS }, d).model, 'marstek-venus-a');
+  // two kinds with the same capacity: what was chosen before
+  d.profiel.batteries[0].capacity_kwh = 5.12;
+  assert.strictEqual(W.beginAntwoorden({ bevestigd: true, accus: PRESETS, accu: 'marstek-venus-e2' }, d).model, 'marstek-venus-e2');
+});
+
 test('house: no panels is not "unknown", and back keeps the answers', async () => {
   const b = await open();
   await b.klik('wiz.beginnen'); await b.kies('homey'); await b.klik('wiz.verder'); await b.klik('wiz.verder');
@@ -176,7 +193,7 @@ test('bridge: the lines for .env, then it goes on by itself with Marstek and P1 
   b.server.bridge.bridge_gezien = new b.DateNow().toISOString();
   await b.advance(5000);
   assert.ok(b.tekst().includes('wiz.bridge_gezien'));
-  assert.strictEqual(b.document.getElementById('br-meter-driver').value, 'homewizard_p1');
+  assert.strictEqual(b.document.getElementById('br-meter-driver').value, 'marstek_ct');
   assert.strictEqual(b.document.getElementById('br-accu-0-driver').value, 'marstek_udp');
   assert.strictEqual(b.document.getElementById('br-accu-1-driver').value, 'marstek_udp');
   await b.klik('wiz.verder');

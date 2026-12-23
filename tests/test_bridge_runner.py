@@ -487,6 +487,69 @@ class Status(Base):
         self.assertIn('container not reachable (connection to the container refused)', summary)
         self.assertEqual((self.meter.reads, self.b1.powers), (0, []))
 
+    def quiet(self, **kwargs):
+        """A status minute in which the container has no news."""
+        self.b1.powers.clear()
+        self.b2.powers.clear()
+        return self.cycle(FakeContainer({'/api/v1/status': {'v': 1}}), mode='status', now=NOW, **kwargs)
+
+    def test_every_minute_the_last_commands_are_applied_to_fresh_figures(self):
+        orders = [{'naam': 'accu-1', 'actie': 'VASTHOUDEN'}, {'naam': 'accu-2', 'actie': 'AUTO'}]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.assertEqual(self.b2.powers, [-450])  # the house takes 500 W
+        self.b2.reading = battery(60, -450)
+        self.meter.reading = meter(1550)  # the kettle goes on: the house takes 2000 W
+        self.assertIn('refresh', self.quiet())
+        self.assertEqual((self.b1.powers, self.b2.powers), ([0], [-1800]))
+        self.cycle(FakeContainer(), mode='status')  # without the container it goes on too
+        self.assertEqual(self.b2.powers[-1], -1800)
+
+    def test_the_fuse_is_watched_every_minute_while_charging(self):
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertEqual(self.b1.powers, [2000])
+        self.b1.reading = battery(60, 2000)
+        self.b2.reading = battery(60, -800)
+        self.meter.reading = meter(5000, (24, 5, 5))  # 1.5 A too much: 345 W less
+        self.quiet()
+        self.assertEqual(self.b1.powers, [1650])
+
+    def test_a_refresh_does_not_ask_why_a_battery_is_still_starting(self):
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.quiet()  # commanded a minute ago, the reading still says 0 W
+        self.assertFalse([line for line in self.logs.lines if 'laadt niet' in line])
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertTrue([line for line in self.logs.lines if 'laadt niet' in line])
+
+    def test_a_meter_that_misses_one_minute_changes_nothing(self):
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.meter.error = DriverError('no answer')
+        self.assertIn('what runs goes on', self.quiet())
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], []))
+        self.quiet()  # the second minute in a row: the fuse is unknown, so no charging
+        self.assertEqual(self.b1.powers, [0])
+        self.meter.error = None
+        self.quiet()
+        self.assertEqual(self.b1.powers, [2000])
+
+    def test_a_battery_that_misses_a_minute_is_left_alone_and_still_counted(self):
+        orders = [{'naam': 'accu-1', 'actie': 'LADEN', 'vermogen_w': 2000}, {'naam': 'accu-2', 'actie': 'AUTO'}]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.b1.error = DriverError('no answer')
+        self.meter.reading = meter(2500)  # 500 W for the house, 2000 W for the battery that does not answer
+        self.assertIn('accu-1 not read', self.quiet())
+        self.assertEqual((self.b1.powers, self.b2.powers), ([], [-450]))  # never the one battery into the other
+        self.assertFalse([line for line in self.logs.lines if 'soc onbekend' in line])
+
+    def test_no_refresh_in_trial_or_before_the_first_step(self):
+        self.quiet()
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)
+        self.meter.reads = 0
+        self.quiet(live=False)
+        self.cycle(FakeContainer({'/api/v1/stap': answer(sturen=False)}))
+        self.meter.reads = 0
+        self.quiet()
+        self.assertEqual((self.meter.reads, self.b1.powers), (0, []))
+
     def test_dashboard_not_steering_makes_a_status_cycle_trial(self):
         status = {'opdrachten': [{'naam': n, 'actie': 'VASTHOUDEN'} for n in NAMES], 'sturen': False}
         summary = self.cycle(FakeContainer({'/api/v1/status': status}), mode='status')

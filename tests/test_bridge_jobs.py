@@ -188,8 +188,8 @@ class TestJob(unittest.TestCase):
                 self.assertFalse(out['ok'])
                 self.assertIsInstance(out['fout'], str)
 
-    def test_builtin_time_limit_leaves_room_for_two_network_calls(self):
-        self.assertEqual(jobs.JOB_TIMEOUT_S, 2 * (drivers.TIMEOUT_S + marstek_udp.QUIET_S) + 2)
+    def test_builtin_time_limit_leaves_room_for_three_network_calls(self):
+        self.assertEqual(jobs.JOB_TIMEOUT_S, 3 * (drivers.TIMEOUT_S + marstek_udp.QUIET_S) + 2)
         self.assertGreater(jobs.JOB_TIMEOUT_S, marstek_udp.DISCOVER_S)
 
     def test_a_hanging_builtin_read_is_bounded(self):

@@ -124,7 +124,7 @@ class Unit(unittest.TestCase):
         self.assertTrue(cat['my_bat']['eigen'])
         self.assertFalse(cat['marstek_udp']['eigen'])
         self.assertEqual(cat['marstek_udp']['rol'], 'battery')
-        self.assertEqual(sorted(bridgeconf.catalogue()), ['generic_http', 'homewizard_p1', 'marstek_udp'])
+        self.assertEqual(sorted(bridgeconf.catalogue()), sorted(bridgeconf.REGISTRY))
 
     def test_custom_driver_is_validated_by_the_reported_fields(self):
         cat = stored(report())

@@ -18,7 +18,12 @@ so TESTED stays False:
 * the request ``id`` is kept in 16 bits, and a Venus E 2.0 was seen answering with another id;
 * the device ignores requests for about 2 s after a reply, whoever asked, and loses some over Wi-Fi;
 * some firmware only answers to source port 30000;
-* energy counters can stay 0 and the temperature can come in tenths of a degree.
+* energy counters can stay 0 and the temperature can come in tenths of a degree;
+* a Venus E 2.0 answers ``ES.GetMode`` when ``ES.GetStatus`` stays silent; it has the level and ``ongrid_power`` too;
+* a passive command can stop well before its countdown ends, and a Venus E 2.0 needs it renewed to get up to power. So
+  the bridge renews it every minute (runner.py) and the countdown is short: COMMAND_SECONDS;
+* a Venus A or D has solar panels of its own: ``ongrid_power`` = solar + battery. What counts for the house and the
+  fuse is the AC side, so with solar on the battery ``w = -ongrid_power``.
 
 Replies are accepted only from the configured host (and port), so two batteries on one LAN never swap data. The reply
 with the ``id`` of the request wins; one with another id is only used on a socket opened for this one request, after
@@ -40,7 +45,8 @@ import time
 
 from . import MAX_FOUND, TIMEOUT_S, Driver, DriverError, clean_found, field, number, to_watt
 
-COMMAND_SECONDS = 960  # passive command lifetime; same as the Homey script
+COMMAND_SECONDS = 300  # passive command lifetime; renewed every minute, so four renewals may be missed
+TEMP_S = 600  # the temperature is asked again after this time: fewer requests for the battery
 BROADCAST = '255.255.255.255'  # where discover() asks (module constants so a test can point them at 127.0.0.1)
 DISCOVER_PORT = 30000
 DISCOVER_S = 7.0
@@ -75,6 +81,7 @@ class MarstekUdp(Driver):
             raise DriverError('port must be a number') from exc
         if not 1 <= self.port <= 65535 or not 0 <= self.local_port <= 65535:
             raise DriverError('port out of range')
+        self._temp: tuple[float, float] | None = None  # (monotonic time, value)
 
     @classmethod
     def describe(cls) -> list[dict]:
@@ -175,11 +182,14 @@ class MarstekUdp(Driver):
                 sock.close()
 
     def read(self) -> dict:
-        es = self._call('ES.GetStatus', {'id': 0})
         try:
-            temp = _celsius(number(self._call('Bat.GetStatus', {'id': 0}).get('bat_temp')))
-        except DriverError:
-            temp = None  # temperature is optional; the status itself decides
+            es = self._call('ES.GetStatus', {'id': 0})
+        except DriverError as exc:
+            try:
+                es = self._call('ES.GetMode', {'id': 0})
+            except DriverError:
+                raise exc from None
+        temp = self._temperature()
         # some firmware leaves the counters at 0: that is unknown, not a reading
         grid_in = number(es.get('total_grid_input_energy')) or None
         grid_out = number(es.get('total_grid_output_energy')) or None
@@ -192,6 +202,15 @@ class MarstekUdp(Driver):
             'geladen_kwh': None if grid_in is None else grid_in / 1000.0,
             'ontladen_kwh': None if grid_out is None else grid_out / 1000.0,
         }
+
+    def _temperature(self) -> float | None:
+        if self._temp is None or time.monotonic() - self._temp[0] > TEMP_S:
+            try:
+                temp = _celsius(number(self._call('Bat.GetStatus', {'id': 0}).get('bat_temp')))
+            except DriverError:
+                temp = None  # temperature is optional; the status itself decides
+            self._temp = None if temp is None else (time.monotonic(), temp)
+        return self._temp[1] if self._temp else None
 
     def set_power(self, watt: int) -> None:
         cfg = {'mode': 'Passive', 'passive_cfg': {'power': -to_watt(watt), 'cd_time': COMMAND_SECONDS}}
@@ -242,16 +261,29 @@ def _result(reply: dict, method: str) -> dict:
 
 def _battery_power(es: dict) -> float | None:
     """W, + = charging: ``bat_power``, or from the AC port (+ = delivering) when the firmware leaves that out."""
-    power = number(es.get('bat_power'))
-    if power is not None:
+    power, ongrid = number(es.get('bat_power')), number(es.get('ongrid_power'))
+    own_solar = (number(es.get('pv_power')) or 0) > 0 and ongrid is not None
+    if power is not None and not own_solar:
         return power
-    ongrid = number(es.get('ongrid_power'))
     return None if ongrid is None else -ongrid
 
 
 def _celsius(temp: float | None) -> float | None:
     """The battery works up to 55 degrees, so more than 80 is a value in tenths."""
     return temp / 10 if temp is not None and temp > 80 else temp
+
+
+def _old_firmware(device: str, version) -> bool:
+    """Owners report that the Local API switches itself off on older firmware. 1476 stands for 147.6."""
+    try:
+        ver = int(version)
+    except ValueError:
+        return False
+    while ver >= 1000:
+        ver //= 10
+    name = device.lower().replace(' ', '')
+    second_board = name in ('venuse', 'venusc') or name.startswith('hmg')  # Venus C and E 2.0
+    return ver < (158 if second_board else 150)
 
 
 def _device(raw: bytes, addr, request_id: int) -> dict | None:
@@ -277,7 +309,8 @@ def _device(raw: bytes, addr, request_id: int) -> dict | None:
         reported = None
     parts = [f'reports ip {reported}'] if reported and reported != host else []
     if isinstance(result.get('ver'), (str, int)) and not isinstance(result.get('ver'), bool):
-        parts.append(f'firmware {result["ver"]}')
+        old = _old_firmware(str(result.get('device')), result['ver'])
+        parts.append(f'firmware {result["ver"]}' + (' (update it in the Marstek app)' if old else ''))
     if isinstance(result.get('wifi_name'), str) and result['wifi_name']:
         parts.append(f'wifi {result["wifi_name"]}')
     device = result.get('device')

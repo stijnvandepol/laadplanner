@@ -181,12 +181,20 @@ def field(key: str, label: str, kind: str = 'text', default=None, required: bool
 
 from .generic_http import GenericHttp  # noqa: E402
 from .homewizard_p1 import HomeWizardP1  # noqa: E402
+from .marstek_ct import MarstekCt  # noqa: E402
 from .marstek_udp import MarstekUdp  # noqa: E402
+from .meters_http import EsphomeP1, ShellyEm, YouLess  # noqa: E402
+from .p1_telegram import P1Telegram  # noqa: E402
 
 REGISTRY: dict[str, type[Driver]] = {
+    'esphome_p1': EsphomeP1,
     'generic_http': GenericHttp,
     'homewizard_p1': HomeWizardP1,
+    'marstek_ct': MarstekCt,
     'marstek_udp': MarstekUdp,
+    'p1_telegram': P1Telegram,
+    'shelly_em': ShellyEm,
+    'youless': YouLess,
 }
 
 

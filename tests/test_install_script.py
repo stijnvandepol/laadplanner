@@ -181,7 +181,9 @@ class InstallScript(unittest.TestCase):
         env = {k: v for k, v in env.items() if k not in ('LAADPLANNER_PASSWORD', 'LAADPLANNER_NO_PULL')}
         env['PATH'] = f'{self.home / "bin"}:{env["PATH"]}'
         command = [BASH, str(ROOT / 'install.sh'), '--yes', '--dir', str(self.home / 'site'), '--link', 'bridge']
-        command += ['--profile', str(profile)]
+        devices = self.home / 'devices.json'
+        devices.write_text('{}', encoding='utf-8')
+        command += ['--profile', str(profile), '--devices', str(devices)]
         run = lambda: subprocess.run(command, capture_output=True, text=True, env=env, timeout=60)  # noqa: E731
         self.fake_docker(pull_works=False)
         self.assertNotEqual(run().returncode, 0)
@@ -193,6 +195,7 @@ class InstallScript(unittest.TestCase):
         calls = log.read_text()
         self.assertIn('/api/wizard', calls)
         self.assertIn('/api/instellingen', calls)
+        self.assertLess(calls.index('/api/instellingen'), calls.index('/api/v1/bridge'))  # the names come first
         self.assertNotIn(first['DASHBOARD_WACHTWOORD'], calls)  # not visible in the list of processes
         self.assertIn(first['DASHBOARD_WACHTWOORD'], out.stdout)
         self.assertFalse((self.home / 'site' / '.setup-pending').exists())
@@ -226,6 +229,8 @@ class InstallScript(unittest.TestCase):
             ('--version', 'latest'),
             ('--version', '1.3.0'),
             ('--profile', '/does/not/exist'),
+            ('--profile', os.devnull, '--devices', '/does/not/exist'),
+            ('--devices', os.devnull),
             ('--password', 'a b$c'),
             ('--password', 'a\nBRIDGE_LIVE=1'),
             ('--what',),

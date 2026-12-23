@@ -89,7 +89,12 @@ minute, and while the container is down the stored copy is used.
 | Driver | Role | Talks to | Tested |
 |---|---|---|---|
 | `marstek_udp` | battery | Marstek Venus over the local UDP API (JSON-RPC) | **no** |
-| `homewizard_p1` | meter | HomeWizard P1 meter, local API v1 over HTTP | **no** |
+| `marstek_ct` | meter | Marstek CT003 or CT002, over the UDP protocol the batteries use | **no** |
+| `homewizard_p1` | meter | HomeWizard P1 meter, local API v1 over HTTP; also a Smartstuff dongle | **no** |
+| `youless` | meter | YouLess LS120 on the P1 port | **no** |
+| `shelly_em` | meter | Shelly Pro 3EM or the first Shelly 3EM, with clamps on the main supply | **no** |
+| `esphome_p1` | meter | SlimmeLezer(+) with its web page on | **no** |
+| `p1_telegram` | meter | Any reader that passes on the raw P1 telegram, over TCP or HTTP | **no** |
 | `generic_http` | meter, solar or battery | Any device with a simple JSON-over-HTTP API | **no** |
 | your own file | meter, solar or battery | Whatever you write, see [`drivers.md`](drivers.md) | never (custom drivers are not verified) |
 
@@ -103,7 +108,9 @@ Settings per driver (the same keys the Start tab asks for):
 | Driver | Settings |
 |---|---|
 | `marstek_udp` | `host` (required), `port` (default 30000), `local_port` (default 0 = any) |
-| `homewizard_p1` | `host` (required; address or name, no path) |
+| `marstek_ct` | `host` (required), `port` (default 12345) |
+| `homewizard_p1`, `youless`, `shelly_em`, `esphome_p1` | `host` (required; address or name, no path) |
+| `p1_telegram` | `address` (required): `192.0.2.10:23` for a stream, or the URL of the telegram |
 | `generic_http` | `role` (default `battery`), `read_url` (required), `json_paths` (required), `write_url` (may hold `{watt}`), `write_method` (default `POST`; `POST`, `PUT`, `PATCH` or `GET`), `write_body` |
 
 ### Your own driver (custom drivers)
@@ -154,15 +161,44 @@ says the device did not answer in time. The panel *Eigen drivers* (*Custom drive
   or Home Assistant for this battery. A lost request is sent once more, also from port 30000 for firmware that only
   answers there.
 - **Counters at 0** on some firmware count as unknown; the efficiency is then not learned from them.
-- **Venus E 2.0:** owners report that it needs the passive command renewed every 20 to 30 seconds. The bridge renews it
-  every quarter, so on that model a command may stop early. Not supported until someone tests it.
+- **Models.** The Local API is there on the Venus E 3.0, A, D, C and E 2.0. Update the firmware first: to 150 or newer on
+  the E 3.0, A and D, to 158 or newer on the C and E 2.0. Owners report that older firmware can switch the Local API off when it is
+  asked often, and the bridge asks every minute. *Zoek apparaten* points an old one out.
+- **Venus E 2.0 and C:** they lose more requests, and owners report that a command has to be renewed every 20 to 30
+  seconds to get up to power, others that a minute is enough. The bridge renews it every minute. Test it well on trial first.
+- **Venus A and D:** solar panels connected to the battery itself are not in the plan; the power is taken from the grid
+  side. **Venus E mini:** firmware 301 is reported to refuse the passive mode, so it cannot be controlled this way.
 - AUTO is done by the bridge itself ("follow the house") in passive mode, as the Homey script does for a Marstek: the
   battery's own AUTO is not reliable on all firmware. A native AUTO is not available in the bridge.
-- A command is sent as a passive-mode power with a countdown of 960 s, after which the battery leaves passive mode
-  by itself; the bridge renews it every quarter. So a stopped or crashed bridge leaves no Marstek on its last power.
+- A command is sent as a passive-mode power with a countdown of 300 s, after which the battery stops
+  by itself; the bridge renews it every minute. So a stopped or crashed bridge leaves no Marstek on its last power.
 - The temperature comes from a second call (`Bat.GetStatus`). When that call fails the temperature is unknown and
   **the cold stop (no charging below 1 degree) cannot apply**; nothing is reported for it. In frost, watch the
   temperature in the log.
+
+### Marstek CT003 and CT002 (`marstek_ct`)
+
+Nothing has to be switched on. The bridge asks the meter the way a battery does and says it takes no part, so
+batteries that follow the same meter notice nothing. The meter may stay paired with your batteries. *Zoek apparaten* may
+find it; else take the address from the Marstek app or your router.
+
+- Marstek does not publish this protocol. The driver follows the description made by the
+  [AstraMeter](https://github.com/tomquist/AstraMeter/blob/main/docs/ct002-ct003-protocol.md) project.
+- The meter gives power per phase, not current. The bridge works the current out from the power, a little on the high side.
+- A CT003 whose P1 cable is loose gives zeros. That is refused, not taken as a house that uses nothing.
+- A CT003 serves nine readers at a time, the bridge included.
+- Not used on purpose: the reading of the meter that the battery passes on (`EM.GetStatus`). It was seen going on with the
+  last value when the meter was gone, and the fuse check cannot be built on that.
+
+### Other P1 meters
+
+- **YouLess LS120** (`youless`): on the P1 port, without a password. The current per phase needs firmware 1.5 or newer.
+- **Shelly** (`shelly_em`): a Pro 3EM on the three-phase profile, or a first 3EM; login switched off.
+- **SlimmeLezer** (`esphome_p1`): works when its web page opens in your browser.
+- **Raw telegram** (`p1_telegram`): a P1 cable shared with ser2net, a P1-to-network converter, or a dongle that shows the
+  telegram on a page. The checksum is checked, and a telegram older than ten minutes is refused. An encrypted telegram
+  (Luxembourg) cannot be read.
+- **A meter with only a total** works, but without a current per phase there is no charging from the grid.
 
 ### HomeWizard P1 (`homewizard_p1`)
 
@@ -218,7 +254,7 @@ The bridge applies the same rules as the Homey script, and they always win over 
 - the main fuse per phase of the profile with a 10% margin, and never more than 25 A: charging is cut back to what is
   left. Batteries share the room on the busiest phase, also when one stops delivering while another charges. A battery whose
   phase is filled in uses the room of its own phase, so only fill it in when you are sure. This is looked at
-  every quarter: what you switch on in between is only seen at the next one. It limits charging, not delivering to the grid;
+  every minute: what you switch on in between is seen within a minute. It limits charging, not delivering to the grid;
 - the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
   a battery can only lower it);
 - no charging from the grid when the battery is too cold (below 1 degree);
@@ -227,6 +263,11 @@ The bridge applies the same rules as the Homey script, and they always win over 
 - no meter value: a battery on AUTO holds at 0 W (`geen meterwaarde, accu vastgehouden op 0 W`);
 - a battery that sends nothing for more than 15 minutes, or does not charge or deliver when asked, gives a report;
 - one battery failing never stops the other.
+
+**Every minute.** A live bridge measures again every minute and applies the last commands to the new figures: AUTO
+follows the house, charging makes room for the oven, and a command with a countdown is renewed. When the meter misses one
+minute, what runs goes on; from the second minute charging from the grid stops. A battery that misses a minute is left
+alone until its countdown ends or it answers again. The plan itself still changes every quarter.
 
 Stricter than the Homey script:
 

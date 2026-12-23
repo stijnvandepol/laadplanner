@@ -27,6 +27,10 @@ class State:
         self.steer: bool | None = None
         self.reported: dict[str, int] = {}
         self.last_report: dict | None = None
+        # not in the file: a restarted bridge begins with a step
+        self.orders: dict | None = None  # {'names': [...], 'answer': {...}}: what the refresh every minute applies
+        self.sent: dict[str, int] = {}  # battery -> the power it was told last
+        self.missed: dict[str, int] = {}  # device -> minutes in a row it could not be read
 
     def _reset(self) -> None:
         self.previous = {}

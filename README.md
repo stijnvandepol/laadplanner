@@ -15,10 +15,10 @@ learns about your home. Made for the Netherlands; the dashboard speaks Dutch and
 |---|---|---|
 | Battery, with Homey | Marstek Venus E 3.0 (`marstek_venus`) | **Yes**, daily, by the maintainer (two batteries, firmware 148) |
 | | Any battery whose Homey app offers `target_power` (`homey_target_power`) | No |
-| Battery, without Homey | Marstek Venus E over its Local API (`marstek_udp`) | No. Built on published field reports, tested against an imitation |
+| Battery, without Homey | Marstek Venus E, A and D over its Local API (`marstek_udp`) | No. Built on published field reports, tested against an imitation |
 | | Anything with JSON over HTTP (`generic_http`) or [your own driver](docs/drivers.md) | No |
 | Meter | Any P1 meter in Homey | **Yes** (HomeWizard P1) |
-| | HomeWizard P1 without Homey (`homewizard_p1`) | No |
+| | Without Homey: Marstek CT003/CT002, HomeWizard P1, YouLess LS120, Shelly (Pro) 3EM, SlimmeLezer, or any raw P1 telegram | No |
 | Contract | Frank Energie | **Yes** |
 | | Other dynamic suppliers (day-ahead price plus fee and tax), fixed, day and night | Calculation only |
 
@@ -54,8 +54,8 @@ More, and moving from the old script: [`docs/homey.md`](docs/homey.md).
 
 ### Without Homey
 
-1. Switch on the **Local API** of each battery in the Marstek app, and the local API of the P1 meter in the HomeWizard
-   app. Give them fixed addresses in your router.
+1. Switch on the **Local API** of each battery in the Marstek app. A CT003 needs nothing; for another meter the wizard
+   says what to switch on. Give them fixed addresses in your router.
 2. In the wizard choose **Rechtstreeks, zonder Homey**. It shows the lines that switch the bridge on (`install.sh` has
    done that already if you chose bridge).
 3. Search for the batteries, press *Test dit apparaat*, save.

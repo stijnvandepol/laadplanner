@@ -31,10 +31,10 @@ import weakref
 from bridge.drivers import TIMEOUT_S, Driver, DriverError, clean_found, custom, scrub
 from bridge.drivers.marstek_udp import QUIET_S
 
-# time limit for read() and discover() of a built-in driver (custom ones have their guard): two network calls of
+# time limit for read() and discover() of a built-in driver (custom ones have their guard): three network calls of
 # TIMEOUT_S, each after the pause a Marstek needs, plus margin, so a slow but alive device reports its own error
 # instead of 'driver timed out'
-JOB_TIMEOUT_S = 2 * (TIMEOUT_S + QUIET_S) + 2
+JOB_TIMEOUT_S = 3 * (TIMEOUT_S + QUIET_S) + 2
 JOB_HTTP_TIMEOUT_S = 3.0  # timeout of the job GET and POST to the container (the minute cycle uses its own)
 MAX_ERROR = 300
 SLOT_ROLE = {'meter': 'meter', 'zon': 'solar', 'accus': 'battery'}
