@@ -259,7 +259,6 @@ class Bridge:
         # another device under the same name starts without a history
         for n in changed + reloads:
             self.state.previous.pop(n, None)
-            self.state.releasing.discard(n)
             self.state.sent.pop(n, None)
             self.state.measured.pop(n, None)
             self.state.native.discard(n)

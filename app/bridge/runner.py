@@ -49,6 +49,7 @@ SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
 UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did last (its countdown is 5)
 UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
 FROZEN_W = 200  # a battery changed this much and the meter still says exactly the same: the meter stands still
+ORPHAN_MS = 24 * 3600 * 1000  # how long a device that left the configuration is still tried
 METER_FROZEN = 'de meter geeft steeds dezelfde waarde'
 BATTERY_KEYS = ('soc', 'w', 'temp', 'silent_s', 'noodstroom_w', 'geladen_kwh', 'ontladen_kwh')
 STEP_ONLY = ('silent', 'not_charging', 'not_delivering')
@@ -67,6 +68,8 @@ def _describe(e: Exception) -> str:
 
 class _Broken(Driver):
     """Stands in for a device whose driver could not be built: every call fails with the reason."""
+
+    HOLDS_LAST_POWER = True  # not known: a pending release of it must not be taken as done
 
     def __init__(self, reason: str):
         super().__init__({})
@@ -227,8 +230,8 @@ def hold_batteries(drivers: dict, names, state, now: datetime, why: str, items: 
             if item is None:
                 state.releasing.add(name)
                 continue
-            if item not in state.orphans:
-                state.orphans.append(item)
+            if not any({**x, 'sinds': None} == {**item, 'sinds': None} for x in state.orphans):
+                state.orphans.append({**item, 'sinds': _ms(now)})
         else:
             if error:
                 reporter.report(f'{name} niet teruggegeven aan zichzelf, op 0 W gezet ({why}): {error}')
@@ -246,6 +249,12 @@ def release_orphans(state, now: datetime) -> None:
     reporter = _Cycle(state, now, True)
     for item in list(state.orphans):
         ok, error = _let_go(_build(item))
+        since = item.setdefault('sinds', _ms(now))
+        if not ok and _ms(now) - since > ORPHAN_MS:
+            # gone for good, sold or switched off; its settings (with any password) are not kept for ever
+            state.orphans.remove(item)
+            reporter.report(f'{item["naam"]} (niet meer ingesteld) niet bereikt in 24 uur, controleer de accu zelf')
+            continue
         if not ok:
             reporter.report(f'{item["naam"]} (niet meer ingesteld) niet op 0 W gezet: {error}')
             continue
@@ -340,6 +349,7 @@ def run_cycle(
     phases = _phases(meter['phases_a'])
     previous = {k: v for k, v in state.previous.items() if v in safety.ACTIONS}
     unread, power_now, guessed = set(), {}, set()  # power_now: what each battery is taken to do, for the sums
+    sum_w = {}  # a power that is too old to use: what the battery was told, for the house sum only
     for cfg, reading in measured:
         error, name = errors.get(cfg.name), cfg.name
         power_now[name] = reading['w']
@@ -348,7 +358,7 @@ def run_cycle(
             if reading['w'] is not None:
                 state.measured[name] = reading['w']
             elif live and (name in state.sent or name in state.measured):  # its power is too old to use
-                power_now[name] = state.sent.get(name, state.measured.get(name))
+                sum_w[name] = state.sent.get(name, state.measured.get(name))
                 guessed.add(name)
             continue
         if refresh:
@@ -447,7 +457,7 @@ def run_cycle(
         batteries=[
             (
                 cfg,
-                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s']),
+                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s'], sum_w.get(cfg.name)),
                 # its own zero on the meter is told again until that was confirmed once
                 None if cfg.method == 'native' and cfg.name not in state.native else previous.get(cfg.name),
             )

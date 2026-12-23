@@ -1120,6 +1120,28 @@ class HoldsLastPower(Base):
         bridge.tick(NOW + timedelta(minutes=1))
         self.assertEqual((self.b1.powers, self.state.orphans, self.state.releasing), ([0], [], set()))
 
+    def test_a_removed_battery_is_given_up_after_a_day(self):
+        bridge = self.remove_while_unreachable()
+        bridge.tick(NOW + timedelta(hours=23))
+        self.assertEqual(len(self.state.orphans), 1)
+        bridge.tick(NOW + timedelta(hours=25))
+        self.assertEqual(self.state.orphans, [])
+
+    def test_a_release_through_a_broken_driver_keeps_waiting(self):
+        broken = runner._Broken('driver file gone')
+        self.state.releasing = {'accu-1'}
+        runner.hold_batteries({'accu-1': broken}, ['accu-1'], self.state, NOW, 'x')
+        self.assertEqual(self.state.releasing, {'accu-1'})
+
+    def test_a_guessed_power_makes_no_room_on_the_fuse(self):
+        charge = answer(opdrachten=[{'naam': n, 'actie': 'LADEN', 'vermogen_w': 2500} for n in NAMES])
+        self.meter.reading = meter(net_w=5000, phases=(24, 24, 24))
+        self.state.sent = {'accu-1': 2500}
+        self.b1.reading = battery(60, None)
+        self.cycle(FakeContainer({'/api/v1/stap': charge}))
+        with_guess = self.b1.powers[-1]
+        self.assertLess(with_guess, 1000)  # nothing is taken back that nobody measured
+
     def test_a_release_that_waits_is_finished_after_a_restart_in_trial(self):
         self.state.previous, self.state.releasing = {'accu-1': 'LADEN'}, {'accu-1'}
         self.cycle(FakeContainer({'/api/v1/stap': answer()}), live=False)

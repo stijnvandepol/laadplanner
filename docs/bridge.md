@@ -208,8 +208,8 @@ full or empty). On a normal stop, on *trial* and when a battery is removed the b
 Homey battery go back to their own regulation, the others are told 0 W. Sessy's own description says the setpoint drops
 to 0 when the Sessy loses its network; that does not help when only the bridge stops. Only batteries that the bridge has
 actually commanded are released, and a release that fails is tried again every minute, also in trial, after a restart
-and when the battery has since been removed or set up differently. A removed battery that is really gone is reported
-until it answers once; deleting the state file (`BRIDGE_STATE`) ends that. A battery without a countdown that cannot be
+and when the battery has since been removed or set up differently. A removed battery that stays out of reach is given up
+after 24 hours, with a report; check that one yourself. A battery without a countdown that cannot be
 read is told to hold, at once while it charges and otherwise after the second minute.
 
 With `eigen_regeling` on, *Auto* is left to the battery's own zero on the meter (that needs the maker's own meter). It
