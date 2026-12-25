@@ -280,6 +280,9 @@ def clean(payload: dict, battery_names: list[str], custom: Any = None, stored: d
                 **secret(b, 'accus', name, driver, values),
             }
         )
+    single = [b['driver'] for b in batteries if getattr(REGISTRY.get(b['driver']), 'ONE_PER_HOME', False)]
+    if len(single) != len(set(single)):
+        raise Invalid("Accu's: de HomeWizard-batterijen samen zijn één accu, vul ze bij elkaar in")
     for label, items in (('Zon', solar), ("Accu's", batteries)):
         if len({x['naam'] for x in items}) != len(items):
             raise Invalid(f'{label}: elke naam kan maar één keer voorkomen')

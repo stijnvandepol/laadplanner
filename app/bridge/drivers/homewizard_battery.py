@@ -34,6 +34,8 @@ class HomeWizardBattery(Driver):
     HOLDS_LAST_POWER = True  # a mode stays until another one is set
     SCHEME = 'https'
     own_auto = True  # AUTO is HomeWizard's own zero on the meter
+    ONE_PER_HOME = True  # the meter steers all plug-ins together: a second one would steer the same group
+    surplus_only = False  # the last charge order was below full power, so only solar surplus goes in
 
     def __init__(self, settings: dict):
         super().__init__(settings)
@@ -42,6 +44,7 @@ class HomeWizardBattery(Driver):
         for n in range(1, MAX_BATTERIES + 1):
             if n == 1 or self.settings.get(f'battery_host_{n}') or self.settings.get(f'battery_token_{n}'):
                 self.batteries.append(self._device(f'battery_host_{n}', f'battery_token_{n}'))
+        self.spans_phases = len(self.batteries) > 1
 
     def _device(self, host_key: str, token_key: str) -> tuple[str, dict]:
         host = host_of({'host': self.settings.get(host_key)}, f'homewizard_battery ({host_key})')
@@ -100,12 +103,14 @@ class HomeWizardBattery(Driver):
 
     def set_power(self, watt: int) -> None:
         watt = to_watt(watt)
+        self.surplus_only = False
         if watt > 0:
             full = number(self._call(self.meter, '/api/batteries').get('max_consumption_w'))
             if full and watt >= full:
                 self._call(self.meter, '/api/batteries', {'mode': TO_FULL})
             else:
                 self._set(CHARGE)  # solar surplus only: nothing extra on the fuse
+                self.surplus_only = True
         elif watt < 0:
             self._set(DISCHARGE)
         else:

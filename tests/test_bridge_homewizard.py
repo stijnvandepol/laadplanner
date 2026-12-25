@@ -10,6 +10,8 @@ from bridge import homewizard as pairing
 from bridge.drivers import DriverError, homewizard_battery, make
 from test_bridge_brands import Fake
 
+import bridgeconf
+
 ZERO, BOTH = 'zero', ['charge_allowed', 'discharge_allowed']
 
 
@@ -62,6 +64,21 @@ class Battery(unittest.TestCase):
         del self.group['max_consumption_w']
         self.driver().set_power(3000)
         self.assertEqual(self.p1.writes()[-1][1], {'mode': ZERO, 'permissions': ['charge_allowed']})
+
+    def test_it_says_when_it_only_takes_surplus_and_that_it_spans_phases(self):
+        driver = self.driver()
+        self.assertTrue(driver.spans_phases)
+        driver.set_power(1000)
+        self.assertTrue(driver.surplus_only)
+        driver.set_power(1600)
+        self.assertFalse(driver.surplus_only)
+
+    def test_the_container_takes_one_group_only(self):
+        one = {'host': '10.0.0.2', 'token': 'A', 'battery_host_1': '10.0.0.3', 'battery_token_1': 'B'}
+        item = {'driver': 'homewizard_battery', 'settings': one}
+        form = {'accus': [{'naam': 'accu-1', **item}, {'naam': 'accu-2', **item}]}
+        with self.assertRaisesRegex(bridgeconf.Invalid, 'één'):
+            bridgeconf.clean(form, ['accu-1', 'accu-2'])
 
     def test_a_battery_without_its_token_is_refused(self):
         with self.assertRaises(DriverError):

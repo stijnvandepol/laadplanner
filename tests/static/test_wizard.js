@@ -106,6 +106,7 @@ test('plug-in batteries add their power as well as their capacity', async () => 
   await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
   await b.kies('homewizard');
   await b.zet(b.veld('wiz.modules')[0], '5.38');
+  assert.strictEqual(b.veld('wiz.aantal')[0].disabled, true);   // they are one battery together
   const vermogen = b.veld('wiz.aansluiting')[0];
   assert.deepStrictEqual(vermogen.all().filter(e => e.tagName === 'OPTION').map(e => e.value), ['1600']);
   await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');

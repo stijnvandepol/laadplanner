@@ -127,7 +127,9 @@ def battery_configs(config: dict | None, drivers: dict | None = None) -> tuple[l
         phase = phases.get(name)  # absent from an older container: unknown
         driver = ((drivers or {}).get('accus') or {}).get(name)
         way = 'native' if getattr(driver, 'own_auto', False) else 'follow'
-        out.append(safety.BatteryCfg(name, min_pct, max_w, way, phase if phase in (1, 2, 3) else 0))
+        if phase not in (1, 2, 3) or getattr(driver, 'spans_phases', False):
+            phase = 0  # unknown, or a group that may be on several: the fuse check counts it on every phase
+        out.append(safety.BatteryCfg(name, min_pct, max_w, way, phase))
     return out, problems
 
 
@@ -503,6 +505,13 @@ def run_cycle(
             cycle.report(text)
 
     # ---------- 4. execute: every battery on its own ----------
+    # its own AUTO gets no command every step; without its level it is held all the same, never left to itself
+    ordered = {c.name for c in decision.commands}
+    for cfg in batteries:
+        if cfg.name in soc_unknown and cfg.name not in ordered:
+            decision.commands.append(safety.Command(cfg.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE))
+            if cfg.name not in unread:
+                cycle.report(f'{cfg.name}: {SOC_UNKNOWN_REPORT}')
     commands = {c.name: c for c in decision.commands}
     done = []
     for cfg in batteries:
@@ -540,8 +549,12 @@ def run_cycle(
                 state.sent[cfg.name] = command.power_w
                 state.native.discard(cfg.name)
                 state.releasing.discard(cfg.name)
+            note = command.note
             previous[cfg.name] = command.action
-            done.append(f'{cfg.name} {command.action}{command.note}')
+            if command.action == 'LADEN' and getattr(driver, 'surplus_only', False):
+                previous[cfg.name] = 'VASTHOUDEN'  # nothing to expect from the grid, so no "does not charge" report
+                note += ' (alleen uit zon: van het net kan alleen op vol vermogen)'
+            done.append(f'{cfg.name} {command.action}{note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
             if cycle.live:  # what it does now is unknown: nothing counts as sent, and it counts as commanded
                 state.sent.pop(cfg.name, None)

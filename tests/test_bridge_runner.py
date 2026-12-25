@@ -634,6 +634,37 @@ class Status(Base):
         self.assertEqual(self.b2.powers, [0])  # tried again, never left on an old order
         self.assertNotIn('accu-2', self.state.native)
 
+    def test_own_zero_is_held_when_its_level_is_unknown(self):
+        self.b1.own_auto = True
+        self.b1.set_auto = lambda: None
+        self.state.previous = {'accu-1': 'AUTO'}
+        self.b1.reading = battery(None)
+        orders = [{'naam': 'accu-1', 'actie': 'AUTO'}]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))  # minute 31: AUTO is not repeated
+        self.assertEqual(self.b1.powers, [0])
+
+    def test_own_zero_that_cannot_be_read_is_held(self):
+        self.b1.own_auto = True
+        self.b1.HOLDS_LAST_POWER = True
+        self.state.previous = {'accu-1': 'AUTO'}
+        self.b1.error = DriverError('gone')
+        orders = [{'naam': 'accu-1', 'actie': 'AUTO'}]
+        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.assertEqual(self.b1.powers, [0])
+
+    def test_a_group_of_batteries_counts_on_every_phase(self):
+        self.b1.spans_phases = True
+        config = bridge_config()
+        config['fase'] = {'accu-1': 1, 'accu-2': 2}
+        cfgs, _ = runner.battery_configs(config, self.drivers())
+        self.assertEqual([c.phase for c in cfgs], [0, 2])
+
+    def test_a_charge_that_only_takes_surplus_is_not_recorded_as_charging(self):
+        self.b1.surplus_only = True
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.assertEqual(self.b1.powers, [2000])
+        self.assertEqual(self.state.previous['accu-1'], 'VASTHOUDEN')
+
     def test_own_zero_keeps_the_reserve(self):
         self.b1.own_auto = True
         self.b1.set_auto = lambda: None

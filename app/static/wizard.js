@@ -56,7 +56,7 @@
   // another kind of battery was chosen: its figures for all of them (a normal socket until the user says otherwise)
   function metModel(accus, p) {
     if (!p) return accus;
-    return accus.map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : beginVermogen(p) }));
+    return accus.slice(0, p.vermogen_per_module ? 1 : accus.length).map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : beginVermogen(p) }));
   }
   // the answers as a profile for POST /api/instellingen
   function profielVan(x, presets, bronnen) {
@@ -147,8 +147,11 @@
     },
     accus: () => {
       const lijst = el('div');
+      let aantal = null;
       const teken = () => {
         const p = preset(w.accus, a.model);
+        // plug-in batteries steered as one group are one battery here
+        if (aantal) { aantal.disabled = Boolean(p && p.vermogen_per_module); if (aantal.disabled) aantal.value = '1'; }
         lijst.replaceChildren(...a.accus.map(b => {
           const velden = [veldje(t('wiz.reserve'), invoerGetal(b.min_pct, 0, 90, 1, v => { b.min_pct = v; }),
             !p ? t('wiz.reserve_uitleg_anders') : p.hardware_min_pct < 12 ? t('wiz.reserve_uitleg_minstens', { pct: MIN_RESERVE_ZONDER_BEWAKING }) : t('wiz.reserve_uitleg', { pct: p.hardware_min_pct }))];
@@ -175,7 +178,7 @@
         ...(w.accus || []).map(p => [p.id, p.naam, t(p.max_modules ? 'wiz.model_modules' : 'wiz.model_bekend', { kwh: p.capacity_kwh.toLocaleString(locale) })
           + (p.getest ? '' : ' ' + t('wiz.niet_getest'))]),
         ['anders', t('wiz.model_anders'), t('wiz.model_anders_uitleg')]], a.model, v => { a.model = v; a.modelGekozen = true; a.accus = metModel(a.accus, preset(w.accus, v)); teken(); });
-      const aantal = kies(Array.from({ length: inst.velden.max_accus }, (_, i) => [i + 1, String(i + 1)]), a.accus.length,
+      aantal = kies(Array.from({ length: inst.velden.max_accus }, (_, i) => [i + 1, String(i + 1)]), a.accus.length,
         v => { a.accus = metAantal(a.accus, Number(v), preset(w.accus, a.model)); teken(); });
       teken();
       return {
