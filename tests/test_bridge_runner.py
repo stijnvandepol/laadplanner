@@ -634,23 +634,35 @@ class Status(Base):
         self.assertEqual(self.b2.powers, [0])  # tried again, never left on an old order
         self.assertNotIn('accu-2', self.state.native)
 
-    def test_own_zero_is_held_when_its_level_is_unknown(self):
-        self.b1.own_auto = True
+    def handed_over(self):
+        """accu-1 with its own AUTO, after a real handover: the state is what that leaves behind."""
+        self.b1.own_auto = self.b1.HOLDS_LAST_POWER = True
         self.b1.set_auto = lambda: None
-        self.state.previous = {'accu-1': 'AUTO'}
+        step = FakeContainer({'/api/v1/stap': answer(opdrachten=[{'naam': 'accu-1', 'actie': 'AUTO'}])})
+        self.cycle(step)
+        self.assertIn('accu-1', self.state.native)
+        self.assertEqual(self.b1.powers, [])
+        return step
+
+    def test_own_zero_is_held_when_its_level_gets_unknown(self):
+        step = self.handed_over()
         self.b1.reading = battery(None)
-        orders = [{'naam': 'accu-1', 'actie': 'AUTO'}]
-        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))  # minute 31: AUTO is not repeated
+        self.cycle(step)  # minute 31: AUTO is not repeated
         self.assertEqual(self.b1.powers, [0])
 
-    def test_own_zero_that_cannot_be_read_is_held(self):
-        self.b1.own_auto = True
-        self.b1.HOLDS_LAST_POWER = True
-        self.state.previous = {'accu-1': 'AUTO'}
+    def test_own_zero_that_can_no_longer_be_read_is_held_at_the_next_step(self):
+        step = self.handed_over()
         self.b1.error = DriverError('gone')
-        orders = [{'naam': 'accu-1', 'actie': 'AUTO'}]
-        self.cycle(FakeContainer({'/api/v1/stap': answer(opdrachten=orders)}))
+        self.cycle(step)
         self.assertEqual(self.b1.powers, [0])
+
+    def test_own_zero_that_can_no_longer_be_read_is_held_within_the_quarter(self):
+        self.handed_over()
+        self.b1.error = DriverError('gone')
+        self.quiet()
+        self.assertEqual(self.b1.powers, [0])
+        self.quiet()
+        self.assertEqual(self.b1.powers, [])  # it holds already
 
     def test_a_group_of_batteries_counts_on_every_phase(self):
         self.b1.spans_phases = True

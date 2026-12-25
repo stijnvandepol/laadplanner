@@ -565,7 +565,7 @@
   "wiz.reserve_te_laag": "{naam}: zet de reserve op minstens {pct}%. Daaronder houdt de koppeling hem niet tegen.",
   "wiz.let_op.homewizard": "Alle HomeWizard-accu's samen zijn hier één accu. Van het net laden kan alleen op vol vermogen; ontladen volgt het huis en levert nooit aan het net. Alleen met de bridge, niet via Homey.",
   "bt.driver.homewizard_battery": "HomeWizard Plug-In Battery",
-  "bt.uitleg.homewizard_battery": "Vul de P1-meter en elke accu in. Een token maak je met: docker compose exec bridge python -m bridge.homewizard <adres>, en druk dan op de knop van dat apparaat. Stopt de bridge met een fout, dan blijft de accu in zijn laatste stand.",
+  "bt.uitleg.homewizard_battery": "Vul de P1-meter en al je HomeWizard-accu's samen in deze ene accu in. Een token maak je met: docker compose exec bridge python -m bridge.homewizard <adres>, en druk dan op de knop van dat apparaat. Stopt de bridge met een fout, dan blijft de accu in zijn laatste stand.",
   "bt.label.homewizard_battery.host": "IP-adres van de P1-meter",
   "bt.label.homewizard_battery.token": "Token van de P1-meter",
   "bt.label.homewizard_battery.battery_host_1": "IP-adres van accu 1",

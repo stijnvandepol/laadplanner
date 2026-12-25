@@ -382,7 +382,8 @@ the bridge on a Linux host with `BRIDGE_NETWORK=host`). Two batteries need two d
 
 ## HomeWizard Plug-In Battery
 
-Driver `homewizard_battery`. All plug-ins of a home are one battery here; fill in the P1 meter and every plug-in.
+Driver `homewizard_battery`. All plug-ins of a home are one battery here: fill in the P1 meter and every plug-in in that one entry. A second
+HomeWizard entry is refused.
 
 1. Switch on the local API of the P1 meter and of each battery in the HomeWizard app, and give them fixed addresses.
 2. Make a token per device: `docker compose exec bridge python -m bridge.homewizard <address>`, then press the button
