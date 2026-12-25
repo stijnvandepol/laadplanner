@@ -219,6 +219,7 @@ if (mode === 'status') {
   try {
     const request = { v: PROTOCOL, t: now.toISOString(), koppeling: VERSION };
     if (override) request.override = { actie: override.actie, tot: override.tot, bron: 'homey' };
+    if (!live) request.proef = true;
     changed = await post('/api/v1/status', request);
   } catch (e) {
     return 'Status: container niet bereikbaar (' + e.message + '); het kwartier regelt de terugval';
@@ -229,6 +230,7 @@ if (mode === 'status') {
 } else if (CONTAINER_URL) {
   try {
     const request = { v: PROTOCOL, t: now.toISOString(), kwartier: quarter, koppeling: VERSION, meting: measurement, historie: null };
+    if (!live) request.proef = true;
     if (now.getMinutes() < 15) request.historie = { accu_log: global.get('accu_log') || [] };   // once an hour, to recover after an outage
     answer = await post('/api/v1/stap', request);
     if (!validAnswer(answer)) throw new Error('onverwacht antwoord');

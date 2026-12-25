@@ -39,6 +39,8 @@ doing the last thing they were told when the bridge or your machine stops, so a 
 | | Homey script | `homey_target_power` | No | keeps its last power |
 | Anything with JSON over HTTP, or [your own driver](docs/drivers.md) | Network | `generic_http` | No | depends on the device |
 
+All of these can be picked in the wizard, where the untested ones say so.
+
 "No" means: built from the maker's own documents or code (Marstek also from owners' reports) and tested against an
 imitation. **Not supported:** steering the HomeWizard Plug-In Battery (it takes no power setpoint; its P1 meter does work).
 

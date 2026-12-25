@@ -38,6 +38,10 @@ const tests = {
     assert.strictEqual(b.meting.accus[0].geladen_kwh, 30.1);
     assert.strictEqual(JSON.stringify(b).includes('homey-id'), false, 'no Homey ids leave Homey');
   },
+  async 'a script on trial says so'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, live: false });
+    assert.strictEqual(r.request.body.proef, true);
+  },
   async 'executes the commands'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
     assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 passive_mode 720']);
