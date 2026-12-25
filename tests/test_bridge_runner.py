@@ -677,6 +677,13 @@ class Status(Base):
         self.assertEqual(self.b1.powers, [2000])
         self.assertEqual(self.state.previous['accu-1'], 'VASTHOUDEN')
 
+    def test_a_surplus_only_charge_is_not_written_again_every_minute(self):
+        self.b1.surplus_only = self.b1.HOLDS_LAST_POWER = True
+        self.cycle(FakeContainer({'/api/v1/stap': answer()}))
+        self.meter.reading = meter(600)  # the meter moved along: it is alive
+        self.quiet()
+        self.assertEqual(self.b1.powers, [])
+
     def test_own_zero_keeps_the_reserve(self):
         self.b1.own_auto = True
         self.b1.set_auto = lambda: None

@@ -541,18 +541,16 @@ def run_cycle(
                     state.releasing.discard(cfg.name)
             elif cycle.live:
                 # a battery without a countdown keeps what it was told: the same again every minute is only traffic
-                same = (
-                    refresh and previous.get(cfg.name) == command.action and state.sent.get(cfg.name) == command.power_w
-                )
+                recorded = _recorded(driver, command.action)
+                same = refresh and previous.get(cfg.name) == recorded and state.sent.get(cfg.name) == command.power_w
                 if not (same and getattr(driver, 'HOLDS_LAST_POWER', False)):
                     driver.set_power(command.power_w)
                 state.sent[cfg.name] = command.power_w
                 state.native.discard(cfg.name)
                 state.releasing.discard(cfg.name)
             note = command.note
-            previous[cfg.name] = command.action
-            if command.action == 'LADEN' and getattr(driver, 'surplus_only', False):
-                previous[cfg.name] = 'VASTHOUDEN'  # nothing to expect from the grid, so no "does not charge" report
+            previous[cfg.name] = _recorded(driver, command.action)
+            if previous[cfg.name] != command.action:
                 note += ' (alleen uit zon: van het net kan alleen op vol vermogen)'
             done.append(f'{cfg.name} {command.action}{note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
@@ -568,6 +566,12 @@ def run_cycle(
     _save(state)
     mode_text = 'LIVE' if cycle.live else 'PROEF, niets aangestuurd'
     return _log(f'Bridge {quarter} UTC | {mode_text} | {source} | {", ".join(done)}')
+
+
+def _recorded(driver, action: str) -> str:
+    """What to remember for the next round: a charge that only takes surplus promises nothing from the grid, so it is
+    kept as holding (no "does not charge" report)."""
+    return 'VASTHOUDEN' if action == 'LADEN' and getattr(driver, 'surplus_only', False) else action
 
 
 def _frozen(state, meter: dict, measured: list) -> bool:
