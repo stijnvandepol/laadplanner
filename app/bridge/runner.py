@@ -304,7 +304,9 @@ def run_cycle(
 
     if mode == 'status':
         try:
-            changed = container.post('/api/v1/status', protocol.status_request(cycle.now, version, None))
+            changed = container.post(
+                '/api/v1/status', protocol.status_request(cycle.now, version, None, not cycle.live)
+            )
         except Exception as e:  # noqa: BLE001 - the quarter step takes care of the fallback
             changed = {}
             no_news = f'container not reachable ({_describe(e)}); the quarter step handles the fallback'
@@ -417,7 +419,8 @@ def run_cycle(
         history = {'accu_log': []} if cycle.now.minute < 15 else None  # once an hour; the bridge keeps no log yet
         try:
             answer = container.post(
-                '/api/v1/stap', protocol.step_request(cycle.now, quarter, measurement, version, history)
+                '/api/v1/stap',
+                protocol.step_request(cycle.now, quarter, measurement, version, history, not cycle.live),
             )
             if not protocol.valid_answer(answer, cycle.now):
                 raise protocol.ContainerError('unexpected answer from the container')

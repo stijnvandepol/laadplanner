@@ -16,11 +16,15 @@
   let doel = null, w = null, inst = null, a = null, opgeslagen = false, timer = null, ronde = 0;
 
   // ---------- pure helpers (tested under node) ----------
+  // the links hold a reserve above 12% only: below that they count on the battery, which only a Marstek does
+  const MIN_RESERVE_ZONDER_BEWAKING = 13;
   const getal = v => { const n = Number(String(v).trim().replace(',', '.')); return String(v).trim() === '' || !isFinite(n) ? null : n; };
   const preset = (lijst, id) => (lijst || []).find(x => x.id === id) || null;
-  const nieuweAccu = (naam, p) => ({ name: naam, min_pct: p ? p.min_pct : 15, capacity_kwh: p ? p.capacity_kwh : 5, max_w: p ? p.vermogens.stopcontact : 800, phase: 0, controlled: true });
+  // the power to start with: a normal socket, unless the battery only goes on its own circuit
+  const beginVermogen = p => p.vermogens.stopcontact || p.vermogens.groep;
+  const nieuweAccu = (naam, p) => ({ name: naam, min_pct: p ? p.min_pct : 15, capacity_kwh: p ? p.capacity_kwh : 5, max_w: p ? beginVermogen(p) : 800, phase: 0, controlled: true });
   // the capacities one battery of this kind can have: with 1 to max_modules parts
-  const capaciteiten = p => Array.from({ length: p.max_modules || 1 }, (_, i) => Math.round(p.capacity_kwh * (i + 1) * 100) / 100);
+  const capaciteiten = p => Array.from({ length: p.max_modules || 1 }, (_, i) => Math.round((p.capacity_kwh + (p.extension_kwh || p.capacity_kwh) * i) * 100) / 100);
   // the list made as long as asked: existing batteries stay, new ones get the first free accu-<n>
   function metAantal(accus, n, p) {
     const uit = accus.slice(0, n);
@@ -33,7 +37,7 @@
     const past = q => (pr.batteries || []).length > 0 && pr.batteries.every(b => capaciteiten(q).includes(b.capacity_kwh));
     // a stored profile only counts as a known battery when every capacity fits it
     const p = (wiz.bevestigd ? // a kind with modules fits many capacities: only when it was chosen before
-      [preset(wiz.accus, wiz.accu), ...(wiz.accus || []).filter(q => !q.max_modules)].find(q => q && past(q)) : (wiz.accus || [])[0]) || null;
+      [preset(wiz.accus, wiz.accu), ...(wiz.accus || []).filter(q => !q.max_modules && q.bridge_driver === 'marstek_udp')].find(q => q && past(q)) : (wiz.accus || [])[0]) || null;
     const accus = wiz.bevestigd ? (pr.batteries || []).slice().sort((x, y) => x.name.localeCompare(y.name)).map(b => ({ ...b })) : metAantal([], 1, p);
     const bron = pr.price_source;
     return {
@@ -47,7 +51,7 @@
   // another kind of battery was chosen: its figures for all of them (a normal socket until the user says otherwise)
   function metModel(accus, p) {
     if (!p) return accus;
-    return accus.map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : p.vermogens.stopcontact }));
+    return accus.map(b => ({ ...b, capacity_kwh: p.capacity_kwh, min_pct: Math.max(b.min_pct || 0, p.min_pct), max_w: Object.values(p.vermogens).includes(b.max_w) ? b.max_w : beginVermogen(p) }));
   }
   // the answers as a profile for POST /api/instellingen
   function profielVan(x, presets, bronnen) {
@@ -141,10 +145,11 @@
       const teken = () => {
         const p = preset(w.accus, a.model);
         lijst.replaceChildren(...a.accus.map(b => {
-          const velden = [veldje(t('wiz.reserve'), invoerGetal(b.min_pct, 0, 90, 1, v => { b.min_pct = v; }), p ? t('wiz.reserve_uitleg', { pct: p.hardware_min_pct }) : t('wiz.reserve_uitleg_anders'))];
+          const velden = [veldje(t('wiz.reserve'), invoerGetal(b.min_pct, 0, 90, 1, v => { b.min_pct = v; }),
+            !p ? t('wiz.reserve_uitleg_anders') : p.hardware_min_pct < 12 ? t('wiz.reserve_uitleg_minstens', { pct: MIN_RESERVE_ZONDER_BEWAKING }) : t('wiz.reserve_uitleg', { pct: p.hardware_min_pct }))];
           if (p) {
             const bekend = Object.values(p.vermogens).includes(b.max_w);
-            const opties = [[p.vermogens.groep, t('wiz.groep', { w: p.vermogens.groep })], [p.vermogens.stopcontact, t('wiz.stopcontact', { w: p.vermogens.stopcontact })]];
+            const opties = ['groep', 'stopcontact'].filter(k => p.vermogens[k]).map(k => [p.vermogens[k], t('wiz.' + k, { w: p.vermogens[k] })]);
             if (!bekend) opties.push([b.max_w, t('wiz.eigen_vermogen', { w: b.max_w })]);
             velden.unshift(veldje(t('wiz.aansluiting'), kies(opties, b.max_w, v => { b.max_w = Number(v); }), t('wiz.aansluiting_uitleg')));
             if (p.max_modules) velden.unshift(veldje(t('wiz.modules'), kies(capaciteiten(p).map((kwh, i) => [kwh, t('wiz.modules_keuze', { n: i + 1, kwh: kwh.toLocaleString(locale) })]), b.capacity_kwh, v => { b.capacity_kwh = Number(v); })));
@@ -154,10 +159,12 @@
           }
           velden.push(veldje(t('wiz.fase'), kies([[0, t('wiz.fase_onbekend')], [1, 'L1'], [2, 'L2'], [3, 'L3']], b.phase || 0, v => { b.phase = Number(v); }), t('wiz.fase_uitleg')));
           return el('fieldset', { className: 'wiz-accu' }, el('legend', { textContent: b.name }), ...velden);
-        }), ...(p && p.let_op ? [tekst('wiz.let_op.' + p.let_op)] : []));
+        }), ...(p && p.let_op ? [tekst('wiz.let_op.' + p.let_op)] : []),
+          ...(p && w.route === 'homey' && p.bridge_driver !== 'marstek_udp' ? [tekst('wiz.homey_andere_accu')] : []));
       };
       const model = keuzes('wiz-model', t('wiz.model_vraag'), [
-        ...(w.accus || []).map(p => [p.id, p.naam, t(p.max_modules ? 'wiz.model_modules' : 'wiz.model_bekend', { kwh: p.capacity_kwh.toLocaleString(locale) })]),
+        ...(w.accus || []).map(p => [p.id, p.naam, t(p.max_modules ? 'wiz.model_modules' : 'wiz.model_bekend', { kwh: p.capacity_kwh.toLocaleString(locale) })
+          + (p.getest ? '' : ' ' + t('wiz.niet_getest'))]),
         ['anders', t('wiz.model_anders'), t('wiz.model_anders_uitleg')]], a.model, v => { a.model = v; a.modelGekozen = true; a.accus = metModel(a.accus, preset(w.accus, v)); teken(); });
       const aantal = kies(Array.from({ length: inst.velden.max_accus }, (_, i) => [i + 1, String(i + 1)]), a.accus.length,
         v => { a.accus = metAantal(a.accus, Number(v), preset(w.accus, a.model)); teken(); });
@@ -166,7 +173,10 @@
         inhoud: [model, veldje(t('wiz.aantal'), aantal), lijst],
         volgende: async () => {
           const leeg = a.accus.find(b => [b.min_pct, b.max_w, b.capacity_kwh].some(v => v == null));
-          return leeg ? t('wiz.vul_alles', { naam: leeg.name }) : bewaar({ accu: a.model === 'anders' ? null : a.model });
+          if (leeg) return t('wiz.vul_alles', { naam: leeg.name });
+          const p = preset(w.accus, a.model);
+          const laag = p && p.hardware_min_pct < 12 && a.accus.find(b => b.min_pct < MIN_RESERVE_ZONDER_BEWAKING);
+          return laag ? t('wiz.reserve_te_laag', { naam: laag.name, pct: MIN_RESERVE_ZONDER_BEWAKING }) : bewaar({ accu: a.model === 'anders' ? null : a.model });
         },
       };
     },
