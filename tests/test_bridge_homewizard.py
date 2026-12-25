@@ -6,11 +6,10 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+import bridgeconf
 from bridge import homewizard as pairing
 from bridge.drivers import DriverError, homewizard_battery, make
 from test_bridge_brands import Fake
-
-import bridgeconf
 
 ZERO, BOTH = 'zero', ['charge_allowed', 'discharge_allowed']
 
