@@ -25,6 +25,11 @@
   const nieuweAccu = (naam, p) => ({ name: naam, min_pct: p ? p.min_pct : 15, capacity_kwh: p ? p.capacity_kwh : 5, max_w: p ? beginVermogen(p) : 800, phase: 0, controlled: true });
   // the capacities one battery of this kind can have: with 1 to max_modules parts
   const capaciteiten = p => Array.from({ length: p.max_modules || 1 }, (_, i) => Math.round((p.capacity_kwh + (p.extension_kwh || p.capacity_kwh) * i) * 100) / 100);
+  // plug-in batteries: each one adds its own power as well as its capacity
+  const vermogensVan = (p, b) => {
+    const n = p.vermogen_per_module ? capaciteiten(p).indexOf(b.capacity_kwh) + 1 || 1 : 1;
+    return Object.fromEntries(Object.entries(p.vermogens).map(([k, v]) => [k, v * n]));
+  };
   // the list made as long as asked: existing batteries stay, new ones get the first free accu-<n>
   function metAantal(accus, n, p) {
     const uit = accus.slice(0, n);
@@ -148,11 +153,15 @@
           const velden = [veldje(t('wiz.reserve'), invoerGetal(b.min_pct, 0, 90, 1, v => { b.min_pct = v; }),
             !p ? t('wiz.reserve_uitleg_anders') : p.hardware_min_pct < 12 ? t('wiz.reserve_uitleg_minstens', { pct: MIN_RESERVE_ZONDER_BEWAKING }) : t('wiz.reserve_uitleg', { pct: p.hardware_min_pct }))];
           if (p) {
-            const bekend = Object.values(p.vermogens).includes(b.max_w);
-            const opties = ['groep', 'stopcontact'].filter(k => p.vermogens[k]).map(k => [p.vermogens[k], t('wiz.' + k, { w: p.vermogens[k] })]);
+            const vermogens = vermogensVan(p, b);
+            const bekend = Object.values(vermogens).includes(b.max_w);
+            const opties = ['groep', 'stopcontact'].filter(k => vermogens[k]).map(k => [vermogens[k], t('wiz.' + k, { w: vermogens[k] })]);
             if (!bekend) opties.push([b.max_w, t('wiz.eigen_vermogen', { w: b.max_w })]);
             velden.unshift(veldje(t('wiz.aansluiting'), kies(opties, b.max_w, v => { b.max_w = Number(v); }), t('wiz.aansluiting_uitleg')));
-            if (p.max_modules) velden.unshift(veldje(t('wiz.modules'), kies(capaciteiten(p).map((kwh, i) => [kwh, t('wiz.modules_keuze', { n: i + 1, kwh: kwh.toLocaleString(locale) })]), b.capacity_kwh, v => { b.capacity_kwh = Number(v); })));
+            if (p.max_modules) velden.unshift(veldje(t('wiz.modules'), kies(capaciteiten(p).map((kwh, i) => [kwh, t('wiz.modules_keuze', { n: i + 1, kwh: kwh.toLocaleString(locale) })]), b.capacity_kwh, v => {
+              b.capacity_kwh = Number(v);
+              if (p.vermogen_per_module) { b.max_w = vermogensVan(p, b).stopcontact; teken(); }
+            })));
           } else {
             velden.unshift(veldje(t('wiz.capaciteit'), invoerGetal(b.capacity_kwh, 0.5, 100, 0.01, v => { b.capacity_kwh = v; })),
               veldje(t('wiz.vermogen'), invoerGetal(b.max_w, 100, 25000, 50, v => { b.max_w = v; })));

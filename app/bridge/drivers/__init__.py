@@ -198,6 +198,7 @@ def field(key: str, label: str, kind: str = 'text', default=None, required: bool
 
 from .anker import AnkerSolix  # noqa: E402
 from .generic_http import GenericHttp  # noqa: E402
+from .homewizard_battery import HomeWizardBattery  # noqa: E402
 from .homewizard_p1 import HomeWizardP1  # noqa: E402
 from .homey import HomeyBattery, HomeyMeter, HomeySolar  # noqa: E402
 from .indevolt import Indevolt  # noqa: E402
@@ -212,6 +213,7 @@ REGISTRY: dict[str, type[Driver]] = {
     'anker_solix': AnkerSolix,
     'esphome_p1': EsphomeP1,
     'generic_http': GenericHttp,
+    'homewizard_battery': HomeWizardBattery,
     'homewizard_p1': HomeWizardP1,
     'homey_battery': HomeyBattery,
     'homey_meter': HomeyMeter,

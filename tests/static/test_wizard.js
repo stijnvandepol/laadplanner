@@ -101,6 +101,17 @@ test('an own battery of 5.2 kWh is not renamed to a brand on a second visit', as
   assert.strictEqual(b.window.Wizard.beginAntwoorden({ accus: PRESETS, bevestigd: true, accu: null }, { profiel: own }).model, 'anders');
 });
 
+test('plug-in batteries add their power as well as their capacity', async () => {
+  const b = await open();
+  await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
+  await b.kies('homewizard');
+  await b.zet(b.veld('wiz.modules')[0], '5.38');
+  const vermogen = b.veld('wiz.aansluiting')[0];
+  assert.deepStrictEqual(vermogen.all().filter(e => e.tagName === 'OPTION').map(e => e.value), ['1600']);
+  await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.opslaan');
+  assert.strictEqual(b.server.saved[0].batteries[0].max_w, 1600);
+});
+
 test('two Marstek batteries with the least possible clicks', async () => {
   const b = await open();
   await b.klik('wiz.beginnen');

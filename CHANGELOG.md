@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **HomeWizard Plug-In Battery** (bridge): steered in modes through the P1 meter, from HomeWizard's API v2. Not run on
+  real hardware. `python -m bridge.homewizard <address>` makes the token.
 - **All supported batteries in the wizard:** Sessy, Zendure SolarFlow, Indevolt SolidFlex and PowerFlex and Anker SOLIX
   join the Marsteks. Every battery that never ran on real hardware says so. Figures from the makers' own pages.
   A battery that does not guard 12% itself starts at a 15% reserve, and the wizard refuses less than 13% for it.
