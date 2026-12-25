@@ -2,13 +2,21 @@
 No real device; plain HTTP stands in for its HTTPS."""
 
 import io
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 import bridgeconf
 from bridge import homewizard as pairing
-from bridge.drivers import DriverError, homewizard_battery, make
+from bridge.drivers import DriverError, homewizard_battery, homewizard_tls, make
 from test_bridge_brands import Fake
 
 ZERO, BOTH = 'zero', ['charge_allowed', 'discharge_allowed']
@@ -82,6 +90,102 @@ class Battery(unittest.TestCase):
     def test_a_battery_without_its_token_is_refused(self):
         with self.assertRaises(DriverError):
             self.driver(battery_token_2='')
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'openssl makes the throwaway certificates')
+class Tls(unittest.TestCase):
+    """A handshake with certificates like HomeWizard's: an old-style (v1) CA, the device in the common name."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.ca, self.cert = self.authority('ca'), self.dir / 'device.pem'
+        self.run_openssl(
+            'req',
+            '-newkey',
+            'rsa:2048',
+            '-nodes',
+            '-subj',
+            r'/CN=appliance\/p1dongle\/0123456789ab',
+            '-keyout',
+            'device.key',
+            '-out',
+            'device.csr',
+        )
+        self.run_openssl(
+            'x509',
+            '-req',
+            '-in',
+            'device.csr',
+            '-CA',
+            'ca.pem',
+            '-CAkey',
+            'ca.key',
+            '-set_serial',
+            '1',
+            '-days',
+            '2',
+            '-out',
+            'device.pem',
+        )
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'{}')
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.handle_error = lambda *args: None  # a refused handshake is what one test is about
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.dir / 'device.key')
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f'https://127.0.0.1:{server.server_address[1]}/api'
+
+    def run_openssl(self, *args):
+        subprocess.run(['openssl', *args], cwd=self.dir, check=True, capture_output=True)
+
+    def authority(self, name):
+        self.run_openssl(
+            'req',
+            '-newkey',
+            'rsa:2048',
+            '-nodes',
+            '-subj',
+            f'/CN={name}',
+            '-keyout',
+            f'{name}.key',
+            '-out',
+            f'{name}.csr',
+        )
+        self.run_openssl(
+            'x509', '-req', '-in', f'{name}.csr', '-signkey', f'{name}.key', '-days', '2', '-out', f'{name}.pem'
+        )
+        return self.dir / f'{name}.pem'
+
+    def get(self, ca):
+        with mock.patch.object(homewizard_tls, 'CA_FILE', ca), homewizard_tls.opener(self.url).open(self.url) as answer:
+            return answer.read()
+
+    def test_a_device_signed_by_the_ca_is_accepted(self):
+        self.assertEqual(self.get(self.ca), b'{}')
+
+    def test_a_device_of_another_ca_is_refused(self):
+        with self.assertRaises(urllib.error.URLError):
+            self.get(self.authority('other'))
+
+    def test_the_ca_of_homewizard_is_shipped(self):
+        context = ssl.create_default_context(cafile=str(homewizard_tls.CA_FILE))
+        names = [dict(x[0] for x in c['subject']).get('commonName') for c in context.get_ca_certs()]
+        self.assertIn('Appliance Access CA', names)
 
 
 class Pairing(unittest.TestCase):
