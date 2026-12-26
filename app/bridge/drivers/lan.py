@@ -80,7 +80,9 @@ def phases_of(net_w, amps, watts) -> list[float | None]:
     return out
 
 
-def request_json(url: str, body=None, method: str | None = None, headers: dict | None = None, hint: str = ''):
+def request_json(
+    url: str, body=None, method: str | None = None, headers: dict | None = None, hint: str = '', opener=None
+):
     """One JSON request to a device. ``body`` is sent as JSON; an empty answer gives None."""
     data = None if body is None else json.dumps(body).encode()
     head = {'Accept': 'application/json', **(headers or {})}
@@ -88,7 +90,7 @@ def request_json(url: str, body=None, method: str | None = None, headers: dict |
         head['Content-Type'] = 'application/json'
     request = urllib.request.Request(url, data=data, headers=head, method=method)
     try:
-        with OPENER.open(request, timeout=TIMEOUT_S) as resp:
+        with (opener or OPENER).open(request, timeout=TIMEOUT_S) as resp:
             raw = resp.read(8_000_000)
     except urllib.error.HTTPError as exc:
         code = exc.code

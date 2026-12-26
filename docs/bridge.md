@@ -379,3 +379,17 @@ with another request id on a fixed local port, so a reading that never arrives s
 causes: the local API is off in the Marstek app, a different `port` than the one in the app, a firewall or VLAN
 between the bridge and the battery, or the networking of Docker Desktop (not tested here; if replies never arrive, try
 the bridge on a Linux host with `BRIDGE_NETWORK=host`). Two batteries need two different addresses.
+
+## HomeWizard Plug-In Battery
+
+Driver `homewizard_battery`. All plug-ins of a home are one battery here: fill in the P1 meter and every plug-in in that one entry. A second
+HomeWizard entry is refused.
+
+1. Switch on the local API of the P1 meter and of each battery in the HomeWizard app, and give them fixed addresses.
+2. Make a token per device: `docker compose exec bridge python -m bridge.homewizard <address>`, then press the button
+   of that device.
+3. Start on trial and check that the battery power is positive while it charges: HomeWizard's documentation does not
+   state the sign.
+
+It takes modes, no watts: it charges from the grid only when the plan asks for the full power (else solar surplus only),
+and discharging follows the house without feeding the grid. It keeps its mode when the bridge dies without warning.

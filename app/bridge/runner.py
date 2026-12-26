@@ -127,7 +127,9 @@ def battery_configs(config: dict | None, drivers: dict | None = None) -> tuple[l
         phase = phases.get(name)  # absent from an older container: unknown
         driver = ((drivers or {}).get('accus') or {}).get(name)
         way = 'native' if getattr(driver, 'own_auto', False) else 'follow'
-        out.append(safety.BatteryCfg(name, min_pct, max_w, way, phase if phase in (1, 2, 3) else 0))
+        if phase not in (1, 2, 3) or getattr(driver, 'spans_phases', False):
+            phase = 0  # unknown, or a group that may be on several: the fuse check counts it on every phase
+        out.append(safety.BatteryCfg(name, min_pct, max_w, way, phase))
     return out, problems
 
 
@@ -304,7 +306,9 @@ def run_cycle(
 
     if mode == 'status':
         try:
-            changed = container.post('/api/v1/status', protocol.status_request(cycle.now, version, None))
+            changed = container.post(
+                '/api/v1/status', protocol.status_request(cycle.now, version, None, not cycle.live)
+            )
         except Exception as e:  # noqa: BLE001 - the quarter step takes care of the fallback
             changed = {}
             no_news = f'container not reachable ({_describe(e)}); the quarter step handles the fallback'
@@ -417,7 +421,8 @@ def run_cycle(
         history = {'accu_log': []} if cycle.now.minute < 15 else None  # once an hour; the bridge keeps no log yet
         try:
             answer = container.post(
-                '/api/v1/stap', protocol.step_request(cycle.now, quarter, measurement, version, history)
+                '/api/v1/stap',
+                protocol.step_request(cycle.now, quarter, measurement, version, history, not cycle.live),
             )
             if not protocol.valid_answer(answer, cycle.now):
                 raise protocol.ContainerError('unexpected answer from the container')
@@ -500,6 +505,13 @@ def run_cycle(
             cycle.report(text)
 
     # ---------- 4. execute: every battery on its own ----------
+    # its own AUTO gets no command every step; without its level it is held all the same, never left to itself
+    ordered = {c.name for c in decision.commands}
+    for cfg in batteries:
+        if cfg.name in soc_unknown and cfg.name not in ordered:
+            decision.commands.append(safety.Command(cfg.name, 'VASTHOUDEN', 'power', 0, SOC_UNKNOWN_NOTE))
+            if cfg.name not in unread:
+                cycle.report(f'{cfg.name}: {SOC_UNKNOWN_REPORT}')
     commands = {c.name: c for c in decision.commands}
     done = []
     for cfg in batteries:
@@ -529,16 +541,18 @@ def run_cycle(
                     state.releasing.discard(cfg.name)
             elif cycle.live:
                 # a battery without a countdown keeps what it was told: the same again every minute is only traffic
-                same = (
-                    refresh and previous.get(cfg.name) == command.action and state.sent.get(cfg.name) == command.power_w
-                )
+                recorded = _recorded(driver, command.action)
+                same = refresh and previous.get(cfg.name) == recorded and state.sent.get(cfg.name) == command.power_w
                 if not (same and getattr(driver, 'HOLDS_LAST_POWER', False)):
                     driver.set_power(command.power_w)
                 state.sent[cfg.name] = command.power_w
                 state.native.discard(cfg.name)
                 state.releasing.discard(cfg.name)
-            previous[cfg.name] = command.action
-            done.append(f'{cfg.name} {command.action}{command.note}')
+            note = command.note
+            previous[cfg.name] = _recorded(driver, command.action)
+            if previous[cfg.name] != command.action:
+                note += ' (alleen uit zon: van het net kan alleen op vol vermogen)'
+            done.append(f'{cfg.name} {command.action}{note}')
         except Exception as e:  # noqa: BLE001 - a failure of one battery does not stop the other
             if cycle.live:  # what it does now is unknown: nothing counts as sent, and it counts as commanded
                 state.sent.pop(cfg.name, None)
@@ -552,6 +566,12 @@ def run_cycle(
     _save(state)
     mode_text = 'LIVE' if cycle.live else 'PROEF, niets aangestuurd'
     return _log(f'Bridge {quarter} UTC | {mode_text} | {source} | {", ".join(done)}')
+
+
+def _recorded(driver, action: str) -> str:
+    """What to remember for the next round: a charge that only takes surplus promises nothing from the grid, so it is
+    kept as holding (no "does not charge" report)."""
+    return 'VASTHOUDEN' if action == 'LADEN' and getattr(driver, 'surplus_only', False) else action
 
 
 def _frozen(state, meter: dict, measured: list) -> bool:

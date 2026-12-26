@@ -5,6 +5,24 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **HomeWizard Plug-In Battery** (bridge): steered in modes through the P1 meter, from HomeWizard's API v2. Not run on
+  real hardware. `python -m bridge.homewizard <address>` makes the token.
+- **All supported batteries in the wizard:** Sessy, Zendure SolarFlow, Indevolt SolidFlex and PowerFlex and Anker SOLIX
+  join the Marsteks. Every battery that never ran on real hardware says so. Figures from the makers' own pages.
+  A battery that does not guard 12% itself starts at a 15% reserve, and the wizard refuses less than 13% for it.
+- Optional `proef` field in `/api/v1/stap` and `/api/v1/status`: a link on trial says so.
+
+### Changed
+- On a phone the title and language share one row and the tabs scroll sideways on one row.
+- The first messages no longer assume Homey.
+
+### Fixed
+- The dashboard said *live* while the bridge or script was on trial, or while steering was off.
+
+### Upgrade
+- Copy the Homey script again from the Start tab; with the old one a trial is still shown as live.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added
