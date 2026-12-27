@@ -92,6 +92,32 @@ class Battery(unittest.TestCase):
             self.driver(battery_token_2='')
 
 
+def der(tag, content):
+    """One DER element."""
+    size = len(content)
+    if size < 0x80:
+        return bytes([tag, size]) + content
+    length = size.to_bytes((size.bit_length() + 7) // 8, 'big')
+    return bytes([tag, 0x80 | len(length)]) + length + content
+
+
+def der_parts(element):
+    """The elements inside a DER element, each with its own tag and length."""
+
+    def split(data):
+        count = data[1] & 0x7F if data[1] & 0x80 else 0
+        size = int.from_bytes(data[2 : 2 + count], 'big') if count else data[1]
+        return 2 + count, 2 + count + size
+
+    start, end = split(element)
+    content, parts = element[start:end], []
+    while content:
+        _, stop = split(content)
+        parts.append(content[:stop])
+        content = content[stop:]
+    return parts
+
+
 @unittest.skipUnless(shutil.which('openssl'), 'openssl makes the throwaway certificates')
 class Tls(unittest.TestCase):
     """A handshake with certificates like HomeWizard's: an old-style (v1) CA, the device in the common name."""
@@ -169,7 +195,23 @@ class Tls(unittest.TestCase):
         self.run_openssl(
             'x509', '-req', '-in', f'{name}.csr', '-signkey', f'{name}.key', '-days', '2', '-out', f'{name}.pem'
         )
+        self.make_version_1(name)
         return self.dir / f'{name}.pem'
+
+    def make_version_1(self, name):
+        """Rewrite a self-signed certificate as X.509 v1, the kind HomeWizard's CA is.
+
+        LibreSSL makes v1 by itself; OpenSSL 3 adds extensions, which gives a v3 certificate that is not a CA. So the
+        version and the extensions are cut out and the rest is signed again.
+        """
+        pem = self.dir / f'{name}.pem'
+        certificate = ssl.PEM_cert_to_DER_cert(pem.read_text())
+        body, algorithm, _ = der_parts(certificate)
+        signed = der(0x30, b''.join(part for part in der_parts(body) if part[0] not in (0xA0, 0xA3)))
+        (self.dir / f'{name}.tbs').write_bytes(signed)
+        self.run_openssl('dgst', '-sha256', '-sign', f'{name}.key', '-out', f'{name}.sig', f'{name}.tbs')
+        signature = der(0x03, b'\0' + (self.dir / f'{name}.sig').read_bytes())
+        pem.write_text(ssl.DER_cert_to_PEM_cert(der(0x30, signed + algorithm + signature)))
 
     def get(self, ca):
         with mock.patch.object(homewizard_tls, 'CA_FILE', ca), homewizard_tls.opener(self.url).open(self.url) as answer:
@@ -177,6 +219,12 @@ class Tls(unittest.TestCase):
 
     def test_a_device_signed_by_the_ca_is_accepted(self):
         self.assertEqual(self.get(self.ca), b'{}')
+
+    def test_the_ca_of_this_test_is_of_the_same_kind_as_homewizards(self):
+        text = subprocess.run(
+            ['openssl', 'x509', '-in', str(self.ca), '-noout', '-text'], check=True, capture_output=True, text=True
+        ).stdout
+        self.assertIn('Version: 1 ', text)
 
     def test_a_device_of_another_ca_is_refused(self):
         with self.assertRaises(urllib.error.URLError):
