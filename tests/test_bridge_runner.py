@@ -166,6 +166,15 @@ class Base(unittest.TestCase):
 
 
 class Step(Base):
+    def test_a_trial_bridge_says_that_it_is_on_trial(self):
+        fake = FakeContainer({'/api/v1/stap': answer(), '/api/v1/status': {'opdrachten': None}})
+        self.cycle(fake, live=False)
+        self.cycle(fake, live=False, mode='status')
+        self.assertEqual([body.get('proef') for _, body in fake.posts], [True, True])
+        fake.posts.clear()
+        self.cycle(fake)
+        self.assertNotIn('proef', fake.posts[0][1])
+
     def test_live_step_sends_the_measurement_and_sets_the_powers(self):
         fake = FakeContainer({'/api/v1/stap': answer()})
         summary = self.cycle(fake)

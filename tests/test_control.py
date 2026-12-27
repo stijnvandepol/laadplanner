@@ -374,6 +374,31 @@ class ManualControl(ServerCase):
         self.assertEqual(status, 200, answer)
         return answer
 
+    def recorded_live(self):
+        with storage.db() as con:
+            return storage.kv_lees(con, 'status')[0]['live']
+
+    def test_a_link_on_trial_is_not_recorded_as_live(self):
+        self.assertEqual(self.call('/api/v1/stap', step_request(self.fixture) | {'proef': True})[0], 200)
+        self.assertIs(self.recorded_live(), False)
+        self.step()
+        self.assertIs(self.recorded_live(), True)
+
+    def test_steering_switched_off_is_not_recorded_as_live(self):
+        self.assertEqual(self.dashboard({'sturen': False})[0], 200)
+        self.step()
+        self.assertIs(self.recorded_live(), False)
+
+    def test_a_status_call_updates_live_or_trial_within_a_minute(self):
+        self.step()
+        self.status(proef=True)
+        self.assertIs(self.recorded_live(), False)
+        self.status()
+        self.assertIs(self.recorded_live(), True)
+        self.dashboard({'sturen': False})
+        self.status(proef=True)  # the change makes new commands: the replay keeps the flag
+        self.assertIs(self.recorded_live(), False)
+
     def test_override_from_the_dashboard_reaches_the_link_at_the_next_status(self):
         self.assertEqual({o['actie'] for o in self.step()['opdrachten']}, {'VASTHOUDEN'})
         self.assertEqual(self.status(), {'opdrachten': None})  # nothing changed

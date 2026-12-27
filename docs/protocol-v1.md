@@ -12,6 +12,9 @@ Request: `v` (1), `t` (ISO time, at most 5 minutes off the container's clock), `
 `meting`: `meter` (`net_w`, `afname_kwh`, `teruglevering_kwh`, `fasen_a`), `zon` (list of `naam`, `w`) and `accus`
 (list of `naam`, `soc`, `w`, `noodstroom_w`, `temp`, `stil_s`, `geladen_kwh`, `ontladen_kwh`, `laatste_opdracht`).
 `historie` is `null`, or once an hour `{accu_log: [...]}` to fill gaps after an outage.
+`proef` (optional, additive) is `true` when the link runs as trial and commands nothing; the dashboard then shows trial
+instead of live. A link that leaves it out is taken to be live, unless steering is off in the dashboard. It may also be
+sent with a status call.
 
 Answer: `v`, `gemaakt`, `strategie`, `opdrachten` (per battery `naam`, `actie` in `LADEN`, `VASTHOUDEN`, `ONTLADEN`,
 `AUTO`, `vermogen_w`, `geldig_tot`, `reden`), `plan` (rows: quarter, action, price, ...; the first row ends with the

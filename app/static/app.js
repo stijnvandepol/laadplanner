@@ -554,6 +554,9 @@
   async function toon(tab) {
     actief = tab;
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    // on a phone the tabs are one scrolling row: keep the chosen one in sight
+    const gekozen = document.querySelector('.tabs button[aria-selected="true"]');
+    if (gekozen && gekozen.scrollIntoView) gekozen.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     document.querySelectorAll('.tab').forEach(s => { s.hidden = s.id !== 'tab-' + tab; });
     history.replaceState(null, '', '#' + tab + (tab === 'dag' ? '=' + dagGekozen : ''));
     try {

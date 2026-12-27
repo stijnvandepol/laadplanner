@@ -123,10 +123,27 @@ class Presets(unittest.TestCase):
             self.assertEqual(drivers.REGISTRY[p['bridge_driver']].ROLE, 'battery')
             self.assertTrue(p['bron'].startswith('https://'))
             for watt in p['vermogens'].values():
-                kwh = p['capacity_kwh'] * p.get('max_modules', 1)
+                kwh = p['capacity_kwh'] + p.get('extension_kwh', p['capacity_kwh']) * (p.get('max_modules', 1) - 1)
                 battery = {'name': 'accu-1', 'min_pct': p['min_pct'], 'capacity_kwh': kwh, 'max_w': watt}
                 change = {'batteries': [battery], 'hardware_min_pct': p['hardware_min_pct']}
                 settings.checked_profile(settings.PlannerConfig(), change)
+
+    def test_every_battery_brand_of_the_bridge_has_a_preset(self):
+        # the generic drivers need no figures of a brand
+        generic = {'generic_http', 'homey_battery'}
+        brands = {n for n, c in drivers.REGISTRY.items() if c.ROLE == 'battery'} - generic
+        self.assertEqual(brands - {p['bridge_driver'] for p in api.accu_presets()}, set())
+
+    def test_a_reserve_the_link_keeps_for_a_battery_without_the_marstek_floor(self):
+        # both links only hold a reserve above 12%: below it they count on the battery, which only a Marstek does
+        for p in api.accu_presets():
+            if p['hardware_min_pct'] < 12:
+                self.assertGreater(p['min_pct'], 12, p['id'])
+
+    def test_only_the_battery_that_ran_on_hardware_is_marked_tested(self):
+        presets = api.accu_presets()
+        self.assertEqual({p['id'] for p in presets if p['getest'] is True}, {'marstek-venus-e'})
+        self.assertTrue(all(isinstance(p['getest'], bool) for p in presets))
 
     def test_the_marstek_figures(self):
         p = api.accu_presets()[0]
@@ -169,6 +186,14 @@ class Http(FreshDatabase):
 
 
 class Page(unittest.TestCase):
+    def test_the_first_messages_do_not_assume_homey(self):
+        # someone who uses the bridge, or has chosen nothing yet, must not be told about the script
+        for code in ('nl', 'en'):
+            known = json.loads((STATIC / 'i18n' / f'{code}.json').read_text(encoding='utf-8'))
+            for key in ('status.geen', 'melding.niets'):
+                self.assertNotIn('Homey', known[key], f'{code} {key}')
+                self.assertNotIn('DASHBOARD_URL', known[key], f'{code} {key}')
+
     def test_wiring(self):
         loader = (STATIC / 'i18n.js').read_text(encoding='utf-8')
         self.assertLess(loader.index("laad('start.js')"), loader.index("laad('wizard.js')"))

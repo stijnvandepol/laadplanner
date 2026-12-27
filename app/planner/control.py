@@ -385,7 +385,10 @@ def step(
         command['naam'] = sent_names.get(command['naam'], command['naam'])
     if answer['plan'] and isinstance(answer['plan'][0][-1], dict):
         answer['plan'][0][-1] = {sent_names.get(n, n): a for n, a in answer['plan'][0][-1].items()}
-    return answer, _storage_packet(now, quarter, request, cfg, result, link)
+    packet = _storage_packet(now, quarter, request, cfg, result, link)
+    if request.get('proef') is True or state['sturen'] is False:  # nothing is commanded: not "live"
+        packet['status']['live'] = False
+    return answer, packet
 
 
 def homey_owns_learning(con: Any, kv_read: KvRead, now: int) -> bool:
@@ -460,6 +463,11 @@ def status(
         pending = bool(kv_read(con, 'control_pending')[0])
         stored = kv_read(con, 'last_measurement')[0]
         steer = read_state(con, kv_read, now)['sturen']
+        # live or trial follows the link within a minute, not only at the next quarter
+        recorded = kv_read(con, 'status')[0]
+        live = not (request.get('proef') is True or steer is False)
+        if isinstance(recorded, dict) and recorded.get('live') is not live:
+            kv_write(con, 'status', {**recorded, 'live': live})
     # additive, as in the step answer: only when the dashboard decided whether the link may command
     extra = {} if steer is None else {'sturen': steer}
     if not pending or not isinstance(stored, dict) or now - stored.get('t', 0) > STORED_MEASUREMENT_MAX_MS:
@@ -472,6 +480,7 @@ def status(
             'koppeling': request.get('koppeling'),
             'meting': stored['meting'],
             'historie': None,
+            'proef': request.get('proef'),
         }
     )
     return {

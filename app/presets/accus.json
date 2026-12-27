@@ -1,6 +1,6 @@
 {
-  "gecontroleerd": "2026-12-23",
-  "opmerking": "Capaciteit en vermogen volgens de fabrikant of een verkoper (zie bron). De eerste accu is de voorkeuze in de wizard. max_modules: zo vaak past capacity_kwh in één accu met uitbreidingen. let_op: een tekst wiz.let_op.<naam> in de wizard. De Venus E mini staat er niet bij: gebruikers melden dat firmware 301 geen passieve sturing kent.",
+  "gecontroleerd": "2026-12-25",
+  "opmerking": "Capaciteit en vermogen volgens de fabrikant of een verkoper (zie bron). De eerste accu is de voorkeuze in de wizard. max_modules: zo vaak past capacity_kwh in één accu met uitbreidingen. let_op: een tekst wiz.let_op.<naam> in de wizard. Alleen wat getest is krijgt getest: true. hardware_min_pct is 0 als de fabrikant geen eigen ondergrens noemt: dan bewaakt de planner de reserve. extension_kwh: een uitbreiding die niet even groot is als de basis. De Venus E mini staat er niet bij: gebruikers melden dat firmware 301 geen passieve sturing kent.",
   "accus": [
     {
       "id": "marstek-venus-e",
@@ -8,9 +8,13 @@
       "capacity_kwh": 5.12,
       "min_pct": 12,
       "hardware_min_pct": 12,
-      "vermogens": {"groep": 2500, "stopcontact": 800},
+      "vermogens": {
+        "groep": 2500,
+        "stopcontact": 800
+      },
       "bridge_driver": "marstek_udp",
-      "bron": "https://www.marstek.eu/marstek-venus-e-3-0"
+      "bron": "https://www.marstek.eu/marstek-venus-e-3-0",
+      "getest": true
     },
     {
       "id": "marstek-venus-e2",
@@ -19,9 +23,13 @@
       "min_pct": 12,
       "hardware_min_pct": 12,
       "bridge_driver": "marstek_udp",
-      "vermogens": {"groep": 2500, "stopcontact": 800},
+      "vermogens": {
+        "groep": 2500,
+        "stopcontact": 800
+      },
       "let_op": "venus_e2",
-      "bron": "https://multi-solar.eu/blogs/alle-blogs/marstek-venus-e-3-0-vs-4-0-verschillen"
+      "bron": "https://multi-solar.eu/blogs/alle-blogs/marstek-venus-e-3-0-vs-4-0-verschillen",
+      "getest": false
     },
     {
       "id": "marstek-venus-a",
@@ -31,9 +39,13 @@
       "min_pct": 12,
       "hardware_min_pct": 12,
       "bridge_driver": "marstek_udp",
-      "vermogens": {"groep": 1200, "stopcontact": 800},
+      "vermogens": {
+        "groep": 1200,
+        "stopcontact": 800
+      },
       "let_op": "eigen_zon",
-      "bron": "https://multi-solar.eu/blogs/alle-blogs/marstek-venus-e-3-0-vs-4-0-verschillen"
+      "bron": "https://multi-solar.eu/blogs/alle-blogs/marstek-venus-e-3-0-vs-4-0-verschillen",
+      "getest": false
     },
     {
       "id": "marstek-venus-d",
@@ -43,9 +55,166 @@
       "min_pct": 12,
       "hardware_min_pct": 12,
       "bridge_driver": "marstek_udp",
-      "vermogens": {"groep": 2200, "stopcontact": 800},
+      "vermogens": {
+        "groep": 2200,
+        "stopcontact": 800
+      },
       "let_op": "eigen_zon",
-      "bron": "https://www.marstek.eu/marstek-venus-d"
+      "bron": "https://www.marstek.eu/marstek-venus-d",
+      "getest": false
+    },
+    {
+      "id": "sessy",
+      "naam": "Sessy 5 kWh",
+      "capacity_kwh": 5.2,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "sessy",
+      "vermogens": {
+        "groep": 1700
+      },
+      "let_op": "sessy",
+      "bron": "https://www.sessy.nl/wp-content/uploads/2025/10/Installatiehandleiding-Sessy-032026.pdf",
+      "getest": false
+    },
+    {
+      "id": "zendure-800",
+      "naam": "Zendure SolarFlow 800 / Pro / Plus",
+      "capacity_kwh": 1.92,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "zendure",
+      "vermogens": {
+        "stopcontact": 800
+      },
+      "let_op": "eigen_zon",
+      "bron": "https://www.zendure.de/products/solarflow-800-pro",
+      "getest": false
+    },
+    {
+      "id": "zendure-1600",
+      "naam": "Zendure SolarFlow 1600 AC+",
+      "capacity_kwh": 1.92,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "zendure",
+      "vermogens": {
+        "groep": 1400,
+        "stopcontact": 800
+      },
+      "bron": "https://wiki.zendure.com/en/solarflow-1600-ac-plus",
+      "getest": false
+    },
+    {
+      "id": "zendure-2400",
+      "naam": "Zendure SolarFlow 2400 AC",
+      "capacity_kwh": 2.88,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "zendure",
+      "vermogens": {
+        "groep": 2400,
+        "stopcontact": 800
+      },
+      "bron": "https://zendure.com/products/zendure-solarflow-2400-ac",
+      "getest": false
+    },
+    {
+      "id": "zendure-2400-plus",
+      "naam": "Zendure SolarFlow 2400 AC+ / Pro",
+      "capacity_kwh": 2.4,
+      "max_modules": 6,
+      "extension_kwh": 2.88,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "zendure",
+      "vermogens": {
+        "groep": 2400,
+        "stopcontact": 800
+      },
+      "bron": "https://wiki.zendure.com/en/solarflow-2400-ac-plus",
+      "getest": false
+    },
+    {
+      "id": "indevolt-solidflex-2000",
+      "naam": "Indevolt SolidFlex 2000",
+      "capacity_kwh": 1.79,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "indevolt",
+      "vermogens": {
+        "groep": 2400,
+        "stopcontact": 800
+      },
+      "let_op": "vermogen_modules",
+      "bron": "https://docs.indevolt.com/docs/hardware/geek/power-tech-specs",
+      "getest": false
+    },
+    {
+      "id": "indevolt-powerflex-2000",
+      "naam": "Indevolt PowerFlex 2000",
+      "capacity_kwh": 2.01,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "indevolt",
+      "vermogens": {
+        "groep": 2400,
+        "stopcontact": 800
+      },
+      "let_op": "vermogen_modules",
+      "bron": "https://docs.indevolt.com/docs/hardware/geek/power-tech-specs",
+      "getest": false
+    },
+    {
+      "id": "anker-max-ac",
+      "naam": "Anker SOLIX Solarbank Max AC",
+      "capacity_kwh": 7,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 5,
+      "bridge_driver": "anker_solix",
+      "vermogens": {
+        "groep": 3500,
+        "stopcontact": 800
+      },
+      "bron": "https://www.ankersolix.com/nl/products/a17e2",
+      "getest": false
+    },
+    {
+      "id": "anker-max",
+      "naam": "Anker SOLIX Solarbank Max",
+      "capacity_kwh": 7,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "anker_solix",
+      "vermogens": {
+        "groep": 3500,
+        "stopcontact": 800
+      },
+      "let_op": "eigen_zon",
+      "bron": "https://www.ankersolix.com/nl/plug-in-thuisbatterij/solarbank-max-ae111",
+      "getest": false
+    },
+    {
+      "id": "anker-xe",
+      "naam": "Anker SOLIX XE / XE AC",
+      "capacity_kwh": 7,
+      "max_modules": 6,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "anker_solix",
+      "vermogens": {
+        "groep": 3500
+      },
+      "let_op": "eigen_zon",
+      "bron": "https://support.ankersolix.com/s/articlemanual?pn=A17E2GZ1",
+      "getest": false
     }
   ]
 }

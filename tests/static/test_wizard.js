@@ -60,6 +60,47 @@ const totContract = async (b, route = 'homey') => {
   await b.klik('wiz.beginnen'); await b.kies(route); await b.klik('wiz.verder'); await b.klik('wiz.verder'); await b.klik('wiz.verder');
 };
 
+test('a battery that never ran on real hardware says so', async () => {
+  const b = await open();
+  await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
+  const label = id => b.document.body.all().find(e => e.tagName === 'LABEL' && e.all().some(x => x.tagName === 'INPUT' && x.value === id)).textContent;
+  for (const p of PRESETS) assert.strictEqual(label(p.id).includes('wiz.niet_getest'), !p.getest, p.id);
+});
+
+test('a battery without a socket mode starts on its own circuit, and bigger expansions add up', async () => {
+  const b = await open();
+  const W = b.window.Wizard;
+  const sessy = PRESETS.find(p => p.id === 'sessy');
+  assert.strictEqual(W.metAantal([], 1, sessy)[0].max_w, sessy.vermogens.groep);
+  assert.strictEqual(W.metModel([{ name: 'accu-1', min_pct: 12, capacity_kwh: 5.12, max_w: 800 }], sessy)[0].max_w, sessy.vermogens.groep);
+  assert.deepStrictEqual(W.capaciteiten(PRESETS.find(p => p.id === 'zendure-2400-plus')).slice(0, 3), [2.4, 5.28, 8.16]);
+  await b.klik('wiz.beginnen'); await b.kies('homey'); await b.klik('wiz.verder');
+  await b.kies('sessy');
+  const opties = b.veld('wiz.aansluiting')[0].all().filter(e => e.tagName === 'OPTION').map(e => e.value);
+  assert.deepStrictEqual(opties, [String(sessy.vermogens.groep)]);
+  assert.ok(b.tekst().includes('wiz.homey_andere_accu'));   // the Homey script only knows Marstek for sure
+  await b.kies('marstek-venus-e');
+  assert.ok(!b.tekst().includes('wiz.homey_andere_accu'));
+});
+
+test('below 13% is refused for a battery that does not guard 12% itself', async () => {
+  const b = await open();
+  await b.klik('wiz.beginnen'); await b.kies('bridge'); await b.klik('wiz.verder');
+  await b.kies('sessy');
+  await b.zet(b.veld('wiz.reserve')[0], '10');
+  await b.klik('wiz.verder');
+  assert.ok(b.fout().startsWith('wiz.reserve_te_laag'), b.fout());
+  await b.zet(b.veld('wiz.reserve')[0], '13');
+  await b.klik('wiz.verder');
+  assert.strictEqual(b.fout(), '');
+});
+
+test('an own battery of 5.2 kWh is not renamed to a brand on a second visit', async () => {
+  const own = { ...PROFIEL, batteries: [{ name: 'accu-1', min_pct: 20, capacity_kwh: 5.2, max_w: 3000, controlled: true }] };
+  const b = await open({ bevestigd: true, profiel: own });
+  assert.strictEqual(b.window.Wizard.beginAntwoorden({ accus: PRESETS, bevestigd: true, accu: null }, { profiel: own }).model, 'anders');
+});
+
 test('two Marstek batteries with the least possible clicks', async () => {
   const b = await open();
   await b.klik('wiz.beginnen');

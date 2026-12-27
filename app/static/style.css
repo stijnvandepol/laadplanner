@@ -276,8 +276,10 @@ fieldset.keuzes label { display: flex; gap: 8px; align-items: center; min-height
   main { padding: 16px 12px 40px; }
   .melding { width: calc(100% - 24px); }
   .kaart { padding: 14px 14px 10px; }
-  .tabs { flex-wrap: wrap; width: 100%; }
-  .tabs button { min-height: 44px; padding: 6px 10px; flex: 1 1 auto; }
+  /* title and language on one row, the tabs on one row that scrolls sideways */
+  .kop-links { flex: 1 1 0; min-width: 0; row-gap: 2px; }
+  .tabs { width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { min-height: 44px; padding: 6px 12px; flex: 1 0 auto; }
   .taal { min-height: 44px; }
   .legenda button { min-height: 44px; padding: 4px 12px; }
 }

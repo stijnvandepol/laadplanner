@@ -114,8 +114,10 @@ def iso(now: datetime) -> str:
     return now.astimezone(UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
-def step_request(now: datetime, quarter: str, measurement: dict, version: str, history: dict | None) -> dict:
-    return {
+def step_request(
+    now: datetime, quarter: str, measurement: dict, version: str, history: dict | None, trial: bool = False
+) -> dict:
+    request = {
         'v': PROTOCOL,
         't': iso(now),
         'kwartier': quarter,
@@ -123,12 +125,17 @@ def step_request(now: datetime, quarter: str, measurement: dict, version: str, h
         'meting': measurement,
         'historie': history,
     }
+    if trial:  # additive field: the dashboard then does not call this link live
+        request['proef'] = True
+    return request
 
 
-def status_request(now: datetime, version: str, override: dict | None) -> dict:
+def status_request(now: datetime, version: str, override: dict | None, trial: bool = False) -> dict:
     request = {'v': PROTOCOL, 't': iso(now), 'koppeling': f'bridge {version}'}
     if override:
         request['override'] = {'actie': override.get('actie'), 'tot': override.get('tot'), 'bron': 'bridge'}
+    if trial:
+        request['proef'] = True
     return request
 
 
