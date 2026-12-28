@@ -17,9 +17,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - The dashboard said *live* while the bridge or script was on trial, or while steering was off.
+- **Homey script, fuse:** without a current on any phase (no meter, or a meter that gives none) it charged from the
+  grid at full power. It now holds the battery and reports *zekering onbekend*, as the bridge already did and the
+  README says.
+- **Homey script, meter that stands still:** when Homey kept showing the meter's last value, following the house added
+  the battery's own power again every quarter, up to full power. A meter that gives exactly the same figures while a
+  battery changed by more than 200 W now counts as no meter: the batteries hold at 0 W until a figure changes.
 
 ### Upgrade
-- Copy the Homey script again from the Start tab; with the old one a trial is still shown as live.
+- Copy the Homey script again from the Start tab (it is now `homeyscript 1.3`): the old one misses the two safety
+  fixes above, and with it a trial is still shown as live.
 
 ## [1.4.0] - 2026-12-23
 

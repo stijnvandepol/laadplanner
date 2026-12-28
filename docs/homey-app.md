@@ -72,7 +72,7 @@ of other apps. Whether Athom accepts it is their call and is the main unknown.
 - **Safety rules**: fuse, reserve, cold, fallback to the stored plan and then AUTO. They are the same code as in
   the script today and should be moved to a shared module with the existing tests in `tests/homey/`, so script and
   app cannot drift apart.
-- **Protocol**: unchanged. The app sends `koppeling: "homey-app x.y"` where the script sends `homeyscript 1.2`.
+- **Protocol**: unchanged. The app sends `koppeling: "homey-app x.y"` where the script sends `homeyscript 1.3`.
 
 ## What is not known yet
 

@@ -31,7 +31,7 @@ const tests = {
     const b = r.request.body;
     assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
     assert.strictEqual(r.request.headers.Authorization, 'Bearer test');
-    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.2', null]);
+    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.3', null]);
     assert.deepStrictEqual(b.meting.meter, { net_w: 800, afname_kwh: 21400.5, teruglevering_kwh: null, fasen_a: [1, 1, 1] });
     assert.deepStrictEqual(b.meting.zon, [{ naam: 'zon-garage', w: 240 }, { naam: 'zon-huis', w: null }]);
     assert.deepStrictEqual(b.meting.accus.map(a => a.naam), ['accu-1', 'accu-2']);
@@ -233,6 +233,45 @@ const tests = {
     assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
     assert.ok(notices(r).some(t => t.includes('geen meterwaarde')));
     assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'VASTHOUDEN', 'accu-2': 'VASTHOUDEN' });
+  },
+  async 'fuse unknown: without a current on any phase it does not charge from the grid'() {
+    let r = await runLink({ devices: devices({ amps: [null, null, null] }), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0');
+    assert.ok(notices(r).some(t => t.includes('zekering onbekend')));
+    assert.strictEqual(r.store.laadplan_actie['accu-1'], 'VASTHOUDEN');
+    const noMeter = devices();
+    delete noMeter[P1];
+    r = await runLink({ devices: noMeter, fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0', 'the meter is gone');
+    r = await runLink({ devices: devices({ amps: [null, null, null] }), fetch: down, nowMs: NOW, store: { uitvoerder_cache: { t: NOW - 60000, antwoord: normal } } });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0', 'also with the plan from the cache');
+    r = await runLink({ devices: devices({ amps: [3, null, null] }), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode -2500', 'one phase with a current is a fuse that can be checked');
+  },
+  async 'a meter that stands still while the batteries change counts as no meter'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    const store = {};
+    let r = await runLink({ devices: devices({ net: 1000 }), fetch: ok(both), nowMs: NOW, store });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 450', 'venus2 passive_mode 450']);
+    // a quarter later the batteries deliver, and the meter still says exactly the same
+    r = await runLink({ devices: devices({ net: 1000, w: [-450, -450] }), fetch: ok(both), nowMs: NOW + 900000, store });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
+    assert.ok(notices(r).some(t => t.includes('de meter geeft steeds dezelfde waarde')));
+    assert.deepStrictEqual(r.request.body.meting.meter.net_w, null, 'the container is not given the old figure either');
+    // it stays that way while the figures stay the same, and charging from the grid is refused too
+    r = await runLink({ devices: devices({ net: 1000 }), fetch: ok(normal), nowMs: NOW + 1800000, store });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0');
+    // the meter moves again: back to normal
+    r = await runLink({ devices: devices({ net: 1010 }), fetch: ok(both), nowMs: NOW + 2700000, store });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 455', 'venus2 passive_mode 455']);
+  },
+  async 'a steady meter with steady batteries is not taken for a meter that stands still'() {
+    const both = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    const store = {};
+    await runLink({ devices: devices({ net: 150 }), fetch: ok(both), nowMs: NOW, store });
+    const r = await runLink({ devices: devices({ net: 150, w: [-90, 60] }), fetch: ok(both), nowMs: NOW + 900000, store });
+    assert.ok(!notices(r).some(t => t.includes('dezelfde waarde')));
+    assert.strictEqual(r.request.body.meting.meter.net_w, 150);
   },
   async 'autoMethod native keeps the battery\'s own AUTO'() {
     const batteries = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30, autoMethod: 'native' }, { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 }]";
