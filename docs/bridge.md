@@ -298,7 +298,7 @@ The bridge applies the same rules as the Homey script, and they always win over 
   every minute: what you switch on in between is seen within a minute. It limits charging, not delivering to the grid;
 - the reserve of the battery (the minimum in the household profile; the power limit comes from the profile too, and
   a battery can only lower it);
-- no charging from the grid when the battery is too cold (below 1 degree);
+- no charging, from the grid or from solar surplus, when the battery is too cold (below 1 degree);
 - a step answer of the container with a command past its `geldig_tot` is not used (the fallback applies instead);
   a status answer is not checked for it;
 - no meter value: a battery on AUTO holds at 0 W (`geen meterwaarde, accu vastgehouden op 0 W`);

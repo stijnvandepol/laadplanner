@@ -267,6 +267,15 @@ class Step(Base):
                 if broken.error:
                     self.assertIn('meter niet uitgelezen: P1 meter not reachable', reports)
 
+    def test_a_safety_check_that_fails_holds_every_battery(self):
+        fake = FakeContainer({'/api/v1/stap': answer()})
+        with unittest.mock.patch.object(runner.safety, 'decide', side_effect=OverflowError('int too large')):
+            summary = self.cycle(fake)
+        self.assertEqual((self.b1.powers, self.b2.powers), ([0], [0]))
+        self.assertIn('accu-1 VASTHOUDEN', summary)
+        self.assertTrue(any('veiligheidscontrole mislukt' in r for r in self.fresh_state().reported))
+        self.assertEqual(self.fresh_state().previous, {'accu-1': 'VASTHOUDEN', 'accu-2': 'VASTHOUDEN'})
+
     def test_one_battery_failing_does_not_stop_the_other(self):  # Review Focus 2
         self.b1.error = DriverError('battery did not answer ES.GetStatus in time')
         fake = FakeContainer({'/api/v1/stap': answer()})

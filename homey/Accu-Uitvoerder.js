@@ -65,7 +65,7 @@ const MAIN_FUSE_A = 25;             // main fuse per phase; a smaller one: fill 
 const PHASE_MAX_A = Math.min(25, MAIN_FUSE_A) * 0.9;   // 10% margin
 const MIN_CHARGE_W = 300;
 const HARDWARE_MIN_PCT = 12;        // the battery guards this itself; a higher minimum is a reserve kept here
-const COLD_STOP_C = 1;               // battery temperature below which it does not charge from the grid
+const COLD_STOP_C = 1;               // battery temperature below which it does not charge, from the grid or from surplus
 const SILENT_ALARM_S = 900;
 const FROZEN_W = 200;                // a battery changed this much and the meter still says exactly the same: it stands still
 const COMMAND_SECONDS = 960;         // a passive command lasts 16 minutes
@@ -107,6 +107,7 @@ const DRIVERS = {
   // Set maxW per battery in BATTERIES when it differs. Temperature and silence are only known if the app has them.
   homey_target_power: {
     maxW: 2200,
+    holds: true,   // keeps its last power: handed back to itself when the dashboard stops the steering
     read: c => ({
       soc: val(c, 'measure_battery'), w: val(c, 'measure_power'), noodstroom_w: null,
       temp: val(c, 'measure_temperature'), stil_s: null,
@@ -222,7 +223,7 @@ const measurement = {
 };
 
 // ---------- 2. ask ----------
-const validAnswer = a => a && a.v === PROTOCOL && Array.isArray(a.opdrachten) && Array.isArray(a.plan)
+const validAnswer = a => a && a.v === PROTOCOL && Array.isArray(a.opdrachten) && Array.isArray(a.plan) && a.plan.every(x => Array.isArray(x))
   && a.opdrachten.every(o => o && typeof o.naam === 'string' && (!o.geldig_tot || new Date(o.geldig_tot).getTime() > now.getTime()));
 let answer = null, source = 'container';
 if (mode === 'status') {
@@ -257,7 +258,7 @@ if (mode === 'status') {
 // fallback: the plan received last for this quarter, otherwise AUTO
 if (!answer) {
   const cache = global.get('uitvoerder_cache');
-  const row = cache && cache.antwoord && Array.isArray(cache.antwoord.plan) ? cache.antwoord.plan.find(x => x[0] === quarter) : null;
+  const row = cache && cache.antwoord && Array.isArray(cache.antwoord.plan) ? cache.antwoord.plan.find(x => Array.isArray(x) && x[0] === quarter) : null;
   if (cache && row && now.getTime() - cache.t < CACHE_MAX_MIN * 60000) {
     source = 'bewaard plan van ' + new Date(cache.t).toISOString().slice(11, 16) + ' UTC';
     // row[7] = action per battery (only for the quarter the plan was made in), otherwise the joint action
@@ -273,8 +274,17 @@ if (!answer) {
 
 // ---------- 3. check and 4. execute ----------
 // expected demand of the house this quarter (W, + = demand), as the plan has it; without a plan the meter
-if (answer.sturen === false && live) { live = false; source += ' (proef: dashboard staat op niet sturen)'; }
-const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => x[0] === quarter) : null;
+if (answer.sturen === false && live) {
+  // a battery that keeps its last power would go on with it unwatched: hand it back to its own control, once
+  const release = BATTERIES.filter(b => b.api.holds && b.previous);
+  for (const b of release) {
+    try { await b.api.auto(b.id, b); delete previous[b.name]; delete previous[b.id]; }
+    catch (e) { report(b.name + ' niet teruggegeven aan zichzelf: ' + e.message); }   // tried again at the next step
+  }
+  if (release.length) global.set('laadplan_actie', { ...previous });
+  live = false; source += ' (proef: dashboard staat op niet sturen)';
+}
+const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => Array.isArray(x) && x[0] === quarter) : null;
 const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW || 0);
 const run = live ? (f => f()) : (async () => {});   // trial: no flow cards
 const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
@@ -295,7 +305,7 @@ const blockedByReserve = (b, action) => b.min > HARDWARE_MIN_PCT && b.now.soc !=
 // follow the house: what the house needs now = the meter minus what the batteries do (+ = charging); + = demand
 const houseW = netW == null ? null : netW - BATTERIES.reduce((sum, b) => sum + (b.now.w || 0), 0);
 const followers = houseW == null ? [] : BATTERIES.filter(b => b.method === 'follow' && requestedAction(b) === 'AUTO' && !blockedByReserve(b, 'AUTO')
-  && (houseW > 0 ? (b.now.soc == null || b.now.soc > reserveOf(b)) : (b.now.soc == null || b.now.soc < FULL_PCT)));
+  && (houseW > 0 ? (b.now.soc == null || b.now.soc > reserveOf(b)) : ((b.now.soc == null || b.now.soc < FULL_PCT) && !(b.now.temp != null && b.now.temp < COLD_STOP_C))));   // a freezing battery takes no surplus either
 const followW = {};   // per battery: + = deliver, - = store surplus
 for (const b of followers) {
   let w = houseW / followers.length * (houseW > 0 ? FOLLOW_FACTOR : 1);
@@ -372,7 +382,7 @@ if (live && mode === 'step') global.set('uitvoerder_meter', seen);
 
 // keep the plan in the old shape, so the Klimaat-Regelaar can still read it
 if (live && Array.isArray(answer.plan)) {
-  global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
+  global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => Array.isArray(x) && x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
 }
 
 // advice for other consumers: only what is still valid, so a stored answer never leaves old advice behind

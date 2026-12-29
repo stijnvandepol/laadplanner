@@ -273,6 +273,28 @@ const tests = {
     assert.ok(!notices(r).some(t => t.includes('dezelfde waarde')));
     assert.strictEqual(r.request.body.meting.meter.net_w, 150);
   },
+  async 'a plan with nonsense rows is refused, and one in the cache does not stop the script'() {
+    let r = await runLink({ devices: devices({ net: 1000 }), fetch: ok({ ...normal, plan: [null] }), nowMs: NOW });
+    assert.ok(r.summary.includes('terugval AUTO'), r.summary);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 450', 'venus2 passive_mode 450']);
+    assert.strictEqual(r.store.uitvoerder_cache, undefined, 'it is not kept either');
+    r = await runLink({ devices: devices({ net: 1000 }), fetch: down, nowMs: NOW, store: { uitvoerder_cache: { t: NOW - 60000, antwoord: { ...normal, plan: [null, 'x', 5] } } } });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 450', 'venus2 passive_mode 450'], 'an old script may have stored one');
+  },
+  async 'back to trial from the dashboard: a battery that keeps its last power is handed back to itself'() {
+    const batteries = "[{ name: 'accu-1', id: 'homey-id-other', driver: 'homey_target_power', min: 20 }]";
+    const other = () => ({ ...devices(), 'homey-id-other': { measure_battery: 50, measure_power: 2200, target_power: 2200, target_power_mode: 'homey' } });
+    const one = answer([command('accu-1', 'LADEN', 2200)]);
+    let r = await runLink({ devices: other(), fetch: ok({ ...one, sturen: false }), nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(r.sets.map(x => [x.capabilityId, x.value]), [['target_power_mode', 'device']]);
+    assert.deepStrictEqual(r.store.laadplan_actie, {}, 'once: the next step has nothing left to hand back');
+    r = await runLink({ devices: other(), fetch: ok({ ...one, sturen: false }), nowMs: NOW, batteries, store: r.store });
+    assert.deepStrictEqual(r.sets, []);
+    r = await runLink({ devices: other(), fetch: ok({ ...one, sturen: false }), nowMs: NOW, batteries, live: false, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(r.sets, [], 'a script on trial itself never touches a device');
+    r = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: false }), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(r.cards, [], 'a Marstek stops by itself after its 16 minutes');
+  },
   async 'autoMethod native keeps the battery\'s own AUTO'() {
     const batteries = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30, autoMethod: 'native' }, { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 }]";
     const r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW, batteries });

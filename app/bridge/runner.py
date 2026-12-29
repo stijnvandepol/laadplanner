@@ -45,6 +45,8 @@ NO_STEER = ' (proef: dashboard staat op niet sturen)'
 FUSE_UNKNOWN_NOTE = ' (zekering onbekend)'
 FUSE_UNKNOWN_REPORT = 'zekering onbekend, laden gestopt'
 SOC_UNKNOWN_NOTE = ' (soc onbekend)'
+CHECK_FAILED_NOTE = ' (controle mislukt)'
+CHECK_FAILED_REPORT = "veiligheidscontrole mislukt, accu's vastgehouden op 0 W"
 SOC_UNKNOWN_REPORT = 'soc onbekend, accu vastgehouden'
 UNREAD_MIN = 4  # minutes an unread battery is taken to go on with what it did last (its countdown is 5)
 UNREAD_HOLDS_MIN = 15  # the same for a battery without a countdown
@@ -455,24 +457,33 @@ def run_cycle(
         source += NO_STEER
     soc_unknown = {cfg.name for cfg, r in measured if r['soc'] is None}
     fuse_a = number((config or {}).get('zekering_a'))  # absent from an older container
-    decision = safety.decide(
-        now_minute=cycle.now.minute,
-        quarter=quarter,
-        net_w=meter['net_w'],
-        phases_a=phases,
-        batteries=[
-            (
-                cfg,
-                safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s'], sum_w.get(cfg.name)),
-                # its own zero on the meter is told again until that was confirmed once
-                None if cfg.method == 'native' and cfg.name not in state.native else previous.get(cfg.name),
-            )
-            for cfg, r in measured
-        ],
-        answer=answer,
-        main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
-        hold=frozenset(soc_unknown),
-    )
+    try:
+        decision = safety.decide(
+            now_minute=cycle.now.minute,
+            quarter=quarter,
+            net_w=meter['net_w'],
+            phases_a=phases,
+            batteries=[
+                (
+                    cfg,
+                    safety.BatteryNow(r['soc'], power_now[cfg.name], r['temp'], r['silent_s'], sum_w.get(cfg.name)),
+                    # its own zero on the meter is told again until that was confirmed once
+                    None if cfg.method == 'native' and cfg.name not in state.native else previous.get(cfg.name),
+                )
+                for cfg, r in measured
+            ],
+            answer=answer,
+            main_fuse_a=fuse_a if fuse_a is not None and fuse_a > 0 else safety.MAX_FUSE_A,
+            hold=frozenset(soc_unknown),
+        )
+    except Exception as e:  # whatever the container or a device said: a check that fails never leaves a battery going
+        log.exception('safety check failed')
+        text = f'{CHECK_FAILED_REPORT} ({type(e).__name__})'
+        decision = safety.Decision(
+            [safety.Command(cfg.name, 'VASTHOUDEN', 'power', 0, CHECK_FAILED_NOTE) for cfg, _ in measured],
+            [text],
+            ['check_failed'],
+        )
     if guessed:
         # What an unread battery does is a guess, and following the house is a sum with that guess in it. So the others
         # may go on or do less, never more or the other way around: no battery charges or empties into another.
