@@ -67,6 +67,7 @@ const MIN_CHARGE_W = 300;
 const HARDWARE_MIN_PCT = 12;        // the battery guards this itself; a higher minimum is a reserve kept here
 const COLD_STOP_C = 1;               // battery temperature below which it does not charge from the grid
 const SILENT_ALARM_S = 900;
+const FROZEN_W = 200;                // a battery changed this much and the meter still says exactly the same: it stands still
 const COMMAND_SECONDS = 960;         // a passive command lasts 16 minutes
 const TIMEOUT_MS = 8000;
 const CACHE_MAX_MIN = 120;           // how long the plan received last may be used
@@ -122,7 +123,7 @@ const DRIVERS = {
 };
 
 // ---------- helpers ----------
-const VERSION = 'homeyscript 1.2';
+const VERSION = 'homeyscript 1.3';
 const PROTOCOL = 1;
 const ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN'];
 const OVERRIDE_ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN'];
@@ -200,8 +201,20 @@ for (const b of BATTERIES) {
   b.now = b.api.read(b.caps);
   b.previous = previous[b.name] || previous[b.id] || null;   // the old Laadplanner script stored by device id
 }
-const phases = ['l1', 'l2', 'l3'].map(f => val(meterCaps, 'measure_current.' + f));
-const netW = val(meterCaps, 'measure_power');
+let phases = ['l1', 'l2', 'l3'].map(f => val(meterCaps, 'measure_current.' + f));
+let netW = val(meterCaps, 'measure_power');
+// A meter that gives exactly the same figures while a battery changed by more than FROZEN_W stands still (Homey keeps
+// showing the last value when the meter's app or cable stops). With its old figures every step would count the battery
+// once more, up to full power, so it counts as a meter that is not there, until a figure changes.
+const figures = JSON.stringify([netW, phases, val(meterCaps, 'meter_power.consumed'), val(meterCaps, 'meter_power.returned')]);
+let seen = global.get('uitvoerder_meter');
+if (!seen || seen.figures !== figures) seen = { figures, powers: {}, frozen: false };
+for (const b of BATTERIES) {
+  if (b.now.w == null) continue;
+  if (seen.powers[b.name] == null) seen.powers[b.name] = b.now.w;
+  else if (Math.abs(b.now.w - seen.powers[b.name]) > FROZEN_W) seen.frozen = true;
+}
+if (seen.frozen && (netW != null || phases.some(x => x != null))) { netW = null; phases = [null, null, null]; report('de meter geeft steeds dezelfde waarde, accu\'s vastgehouden tot hij weer verandert'); }
 const measurement = {
   meter: { net_w: netW, afname_kwh: val(meterCaps, 'meter_power.consumed'), teruglevering_kwh: val(meterCaps, 'meter_power.returned'), fasen_a: phases },
   zon: SOLAR.map((s, i) => ({ naam: s.name, w: val(solarCaps[i], s.capability) })),
@@ -328,7 +341,9 @@ await Promise.all(BATTERIES.map(async b => {
     if (action === 'AUTO' && b.method === 'follow' && houseW == null) { action = 'VASTHOUDEN'; note = ' (meter onbekend)'; report(b.name + ': geen meterwaarde, accu vastgehouden op 0 W'); }
     if (action === 'LADEN') {
       power = Math.min(power, fuseRoom(b, ownPower));   // up to the first await this runs battery by battery, so the budget is right
-      if (temp != null && temp < COLD_STOP_C) { action = 'VASTHOUDEN'; note = ' (te koud: ' + temp + ' C)'; }
+      // no current on any phase: the fuse cannot be checked, so nothing is charged from the grid (the bridge does the same)
+      if (!phases.some(x => x != null)) { action = 'VASTHOUDEN'; note = ' (zekering onbekend)'; report(b.name + ': zekering onbekend (geen stroom per fase), niet geladen'); }
+      else if (temp != null && temp < COLD_STOP_C) { action = 'VASTHOUDEN'; note = ' (te koud: ' + temp + ' C)'; }
       else if (power < MIN_CHARGE_W) { action = 'VASTHOUDEN'; note = ' (geen ruimte op de zekering, ' + round(maxCurrent, 1) + ' A)'; }
       else if (power < maxW) note = ' ' + power + ' W';
     }
@@ -353,6 +368,7 @@ await Promise.all(BATTERIES.map(async b => {
   }
 }));
 if (live) global.set('laadplan_actie', previous);
+if (live && mode === 'step') global.set('uitvoerder_meter', seen);
 
 // keep the plan in the old shape, so the Klimaat-Regelaar can still read it
 if (live && Array.isArray(answer.plan)) {
