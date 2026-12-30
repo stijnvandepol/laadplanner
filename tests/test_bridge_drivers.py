@@ -161,7 +161,15 @@ class RegistryTest(unittest.TestCase):
     def test_registry_and_defaults(self):
         meters = {'esphome_p1', 'homewizard_p1', 'marstek_ct', 'p1_telegram', 'shelly_em', 'youless'}
         meters |= {'homey_meter'}
-        batteries = {'anker_solix', 'homey_battery', 'indevolt', 'marstek_udp', 'sessy', 'zendure'}
+        batteries = {
+            'anker_solix',
+            'homewizard_battery',
+            'homey_battery',
+            'indevolt',
+            'marstek_udp',
+            'sessy',
+            'zendure',
+        }
         self.assertEqual(set(drivers.REGISTRY), {'generic_http', 'homey_solar'} | batteries | meters)
         self.assertEqual({n for n, c in drivers.REGISTRY.items() if c.ROLE == 'meter'}, meters)
         self.assertEqual({n for n, c in drivers.REGISTRY.items() if c.ROLE == 'battery'}, batteries | {'generic_http'})

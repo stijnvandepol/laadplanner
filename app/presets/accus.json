@@ -215,6 +215,22 @@
       "let_op": "eigen_zon",
       "bron": "https://support.ankersolix.com/s/articlemanual?pn=A17E2GZ1",
       "getest": false
+    },
+    {
+      "id": "homewizard",
+      "naam": "HomeWizard Plug-In Battery",
+      "capacity_kwh": 2.69,
+      "max_modules": 4,
+      "min_pct": 15,
+      "hardware_min_pct": 0,
+      "bridge_driver": "homewizard_battery",
+      "vermogens": {
+        "stopcontact": 800
+      },
+      "vermogen_per_module": true,
+      "let_op": "homewizard",
+      "bron": "https://www.homewizard.com/shop/plug-in-battery",
+      "getest": false
     }
   ]
 }

@@ -34,6 +34,7 @@ doing the last thing they were told when the bridge or your machine stops, so a 
 | Sessy | Local API | `sessy` | No | keeps its last power |
 | Zendure SolarFlow 800 to 2400 | Local API (zenSDK) | `zendure` | No | keeps its last power |
 | Indevolt SolidFlex / PowerFlex | Local API | `indevolt` | No | keeps its last command |
+| HomeWizard Plug-In Battery | Local API v2, through its P1 meter | `homewizard_battery` | No | keeps its last mode |
 | Anker SOLIX Solarbank Max (AC), XE | Modbus TCP | `anker_solix` | No | may keep its last power |
 | Any brand whose Homey app has `target_power` | Homey API | `homey_battery` | No | keeps its last power |
 | | Homey script | `homey_target_power` | No | keeps its last power |
@@ -42,7 +43,8 @@ doing the last thing they were told when the bridge or your machine stops, so a 
 All of these can be picked in the wizard, where the untested ones say so.
 
 "No" means: built from the maker's own documents or code (Marstek also from owners' reports) and tested against an
-imitation. **Not supported:** steering the HomeWizard Plug-In Battery (it takes no power setpoint; its P1 meter does work).
+imitation. **HomeWizard Plug-In Battery:** steered in modes, not in watts: from the grid only at full power, discharging follows
+the house. See [`docs/bridge.md`](docs/bridge.md#homewizard-plug-in-battery).
 
 ## Meters and solar
 
