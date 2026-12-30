@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-30
+
 ### Added
 - **HomeWizard Plug-In Battery** (bridge): steered in modes through the P1 meter, from HomeWizard's API v2. Not run on
   real hardware. `python -m bridge.homewizard <address>` makes the token.
