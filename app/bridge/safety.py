@@ -14,7 +14,7 @@ MAX_FUSE_A = 25  # never more than this per phase, also with a bigger main fuse
 FUSE_MARGIN = 0.9
 MIN_CHARGE_W = 300
 HARDWARE_MIN_PCT = 12  # the battery guards this itself; a higher minimum is a reserve kept here
-COLD_STOP_C = 1  # battery temperature below which it does not charge from the grid
+COLD_STOP_C = 1  # battery temperature below which it does not charge, from the grid or from surplus
 SILENT_ALARM_S = 900
 
 FOLLOW_FACTOR = 0.9  # deliver this part of the demand, so nothing flows back to the grid
@@ -79,7 +79,7 @@ def _number(value) -> float:
         return 0.0
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # an integer too large for a float
         return math.nan
 
 
@@ -166,7 +166,8 @@ def decide(
             ok = (
                 (now.soc is None or now.soc > reserve_of(cfg))
                 if house_w > 0
-                else (now.soc is None or now.soc < FULL_PCT)
+                # a freezing battery takes no solar surplus either
+                else (now.soc is None or now.soc < FULL_PCT) and not (now.temp is not None and now.temp < COLD_STOP_C)
             )
             if ok:
                 followers.append((cfg, now))

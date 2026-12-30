@@ -81,6 +81,36 @@ class SharedCases(unittest.TestCase):
                     self.assertEqual(sorted(got_codes(case)), sorted(case['expect']['reports']), 'reports')
 
 
+class Nonsense(unittest.TestCase):
+    """Whatever the container says, the check gives a command and does not stop."""
+
+    def test_an_absurd_power_is_capped_not_fatal(self):
+        for watt in (10**400, -(10**400), float('inf'), 'veel', [], True):
+            with self.subTest(watt=watt):
+                i = {
+                    'now_minute': 31,
+                    'quarter': QUARTER,
+                    'net_w': 800,
+                    'phases_a': [1, 1, 1],
+                    'batteries': [
+                        {
+                            'name': 'accu-1',
+                            'min_pct': 30,
+                            'max_w': 2500,
+                            'method': 'follow',
+                            'soc': 50,
+                            'w': 0,
+                            'temp': 4,
+                            'silent_s': 10,
+                            'previous': None,
+                        }
+                    ],
+                    'answer': {'opdrachten': [{'naam': 'accu-1', 'actie': 'LADEN', 'vermogen_w': watt}]},
+                }
+                (command,) = run_input(i).commands
+                self.assertLessEqual(abs(command.power_w), 2500)
+
+
 class Notes(unittest.TestCase):
     def test_follow_note_and_reserve_note(self):
         self.assertEqual(simple(net_w=1200).commands[0].note, ' volgt het huis 1080 W')

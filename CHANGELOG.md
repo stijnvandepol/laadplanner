@@ -25,6 +25,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - **Homey script, meter that stands still:** when Homey kept showing the meter's last value, following the house added
   the battery's own power again every quarter, up to full power. A meter that gives exactly the same figures while a
   battery changed by more than 200 W now counts as no meter: the batteries hold at 0 W until a figure changes.
+- **Cold, both links:** a battery below 1 °C no longer takes solar surplus while following the house; before, the cold
+  rule only stopped charging from the grid. A battery that reports no temperature is not covered by this rule.
+- **Homey script, back to trial:** when the dashboard stops the steering, a battery that keeps its last power
+  (`homey_target_power`) is handed back to its own control once, instead of going on with the last command.
+- **Homey script:** a plan with rows that are not lists is refused, and one already in the cache no longer stops the
+  script before it can fall back.
+- **Bridge:** a power too large to be a number no longer stops the minute refresh, and when the safety check itself
+  fails every battery is held at 0 W and it is reported.
 
 ### Upgrade
 - Copy the Homey script again from the Start tab (it is now `homeyscript 1.3`): the old one misses the two safety
