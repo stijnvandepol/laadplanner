@@ -25,7 +25,7 @@ and the **bridge**. They differ in places, so check the column of the one you us
 | Charging a battery below 1 °C | Not from the grid and not from solar surplus, if the temperature is known and the link does the following | The same |
 | Battery sends nothing for 15 minutes | A notification only; commands go on | A battery that cannot be read is left to its countdown, or told to hold |
 | One battery fails | The other goes on | The same |
-| The safety check itself fails | The script stops; see *When something stops* | Every battery is held at 0 W, with a report |
+| The safety check itself fails | Not caught: the script stops with an error, see *When something stops* | Every battery is held at 0 W, with a report |
 
 Three limits on the rows above, in both links:
 
