@@ -124,7 +124,7 @@ const DRIVERS = {
 };
 
 // ---------- helpers ----------
-const VERSION = 'homeyscript 1.3';
+const VERSION = 'homeyscript 1.4';
 const PROTOCOL = 1;
 const ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN'];
 const OVERRIDE_ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN'];
@@ -181,6 +181,10 @@ if (argument[0] === 'override') {
 // the override set from Homey, as long as it lasts
 let override = global.get('laadplan_override');
 if (!override || !OVERRIDE_ACTIONS.includes(override.actie) || !(new Date(override.tot).getTime() > now.getTime())) override = null;
+// what the dashboard said last about steering, kept for when the container cannot be reached
+function rememberTrial(trial) {
+  if (LIVE && trial !== (global.get('uitvoerder_proef') === true)) global.set('uitvoerder_proef', trial);
+}
 const post = async (path, body) => {
   const res = await Promise.race([
     fetch(CONTAINER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify(body) }),
@@ -240,6 +244,7 @@ if (mode === 'status') {
   }
   if (!changed || !Array.isArray(changed.opdrachten)) return 'Status ' + now.toISOString().slice(11, 16) + ' UTC | geen wijziging';
   answer = { opdrachten: changed.opdrachten, plan: null, sturen: changed.sturen };   // sturen: false = trial, as in a step
+  if (typeof changed.sturen === 'boolean') rememberTrial(changed.sturen === false);
   source = 'container, gewijzigde sturing';
 } else if (CONTAINER_URL) {
   try {
@@ -249,6 +254,7 @@ if (mode === 'status') {
     answer = await post('/api/v1/stap', request);
     if (!validAnswer(answer)) throw new Error('onverwacht antwoord');
     if (live) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
+    rememberTrial(answer.sturen === false);
   } catch (e) {
     console.log('Container niet gebruikt: ' + e.message);
     answer = null;
@@ -269,6 +275,8 @@ if (!answer) {
     source = 'terugval AUTO';
     answer = { opdrachten: BATTERIES.map(b => ({ naam: b.name, actie: 'AUTO', vermogen_w: 0, reden: 'geen plan' })), plan: null };
   }
+  // the dashboard's last word was trial: a container that drops away must not make this script live
+  if (global.get('uitvoerder_proef') === true) answer.sturen = false;
   if (CONTAINER_URL) report('container niet bereikbaar, ' + (source === 'terugval AUTO' ? "accu's op AUTO (volgen het huis)" : 'verder met het bewaarde plan'));
 }
 

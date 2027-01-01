@@ -31,7 +31,7 @@ const tests = {
     const b = r.request.body;
     assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
     assert.strictEqual(r.request.headers.Authorization, 'Bearer test');
-    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.3', null]);
+    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.4', null]);
     assert.deepStrictEqual(b.meting.meter, { net_w: 800, afname_kwh: 21400.5, teruglevering_kwh: null, fasen_a: [1, 1, 1] });
     assert.deepStrictEqual(b.meting.zon, [{ naam: 'zon-garage', w: 240 }, { naam: 'zon-huis', w: null }]);
     assert.deepStrictEqual(b.meting.accus.map(a => a.naam), ['accu-1', 'accu-2']);
@@ -161,7 +161,7 @@ const tests = {
   async 'the container can ask for a trial run with sturen: false, a missing field changes nothing'() {
     const off = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: false }), nowMs: NOW });
     assert.deepStrictEqual(off.cards, []);
-    assert.deepStrictEqual(Object.keys(off.store), ['uitvoerder_cache']);   // the plan is kept, nothing is commanded or set
+    assert.deepStrictEqual(Object.keys(off.store), ['uitvoerder_cache', 'uitvoerder_proef']);   // the plan and the trial are kept, nothing is commanded
     assert.ok(off.summary.includes('PROEF') && off.summary.includes('niet sturen'));
     const on = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: true }), nowMs: NOW });
     assert.ok(cardsOf(on).length > 0 && on.summary.includes('LIVE'));
@@ -295,6 +295,25 @@ const tests = {
     r = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: false }), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
     assert.deepStrictEqual(r.cards, [], 'a Marstek stops by itself after its 16 minutes');
   },
+  async 'on trial from the dashboard, a container that drops away does not make the script live'() {
+    let r = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: false }), nowMs: NOW });
+    assert.deepStrictEqual(r.cards, []);
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
+    assert.deepStrictEqual(cardsOf(r), [], 'the saved plan or AUTO is not executed: the last word from the dashboard was trial');
+    assert.ok(r.summary.includes('PROEF'));
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 5 * 3600000, store: r.store });
+    assert.deepStrictEqual(cardsOf(r), [], 'also after the saved plan is too old');
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(normal), nowMs: NOW, store: r.store });
+    assert.ok(cardsOf(r).length > 0, 'steering on again: commands go out');
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
+    assert.ok(cardsOf(r).length > 0, 'and a container that drops away now falls back as before');
+  },
+  async 'trial set through a status answer is remembered as well'() {
+    const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)], sturen: false };
+    let r = await runLink({ devices: devices(), fetch: ok(changed), nowMs: NOW, args: ['status'] });
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
+    assert.deepStrictEqual(cardsOf(r), []);
+  },
   async 'autoMethod native keeps the battery\'s own AUTO'() {
     const batteries = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30, autoMethod: 'native' }, { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 }]";
     const r = await runLink({ devices: devices({ net: 3000 }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW, batteries });
@@ -335,7 +354,7 @@ const tests = {
     const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)], sturen: false };
     const r = await runLink({ devices: devices(), fetch: ok(changed), nowMs: NOW, args: ['status'], store: { laadplan_actie: { 'accu-1': 'AUTO' } } });
     assert.deepStrictEqual(r.cards, []);
-    assert.deepStrictEqual(r.store, { laadplan_actie: { 'accu-1': 'AUTO' } });
+    assert.deepStrictEqual(r.store, { laadplan_actie: { 'accu-1': 'AUTO' }, uitvoerder_proef: true });
     assert.ok(r.summary.includes('PROEF') && r.summary.includes('niet sturen'));
   },
   async 'status: container down does nothing, the quarter run handles the fallback'() {
