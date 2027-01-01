@@ -5,6 +5,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Homey script, trial from the dashboard:** with steering off in the dashboard and `LIVE = true` in the script, a
+  container that could not be reached made the script command the batteries from the saved plan or on AUTO. The script
+  now remembers that the dashboard said trial and commands nothing until the container says otherwise.
+
+### Added
+- `docs/safety.md` (what is guarded and what is not), `docs/privacy.md` (what is stored and what leaves your home),
+  `NOTICE.md`, `SUPPORT.md` and `CODE_OF_CONDUCT.md`.
+
+### Upgrade
+- Copy the Homey script again from the Start tab (it is now `homeyscript 1.4`).
+
 ## [1.5.0] - 2026-12-30
 
 ### Added

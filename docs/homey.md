@@ -36,7 +36,8 @@ decide the same as Homey in (nearly) every quarter. Then switch:
 
 What stays the same: the plan, the safety rules (fuse per phase, reserve, cold) which Homey checks itself, the
 `laadplan` variable the Klimaat-Regelaar reads, and the dashboard. If the container is unreachable, the link uses the
-plan it received last (at most two hours old), then puts the batteries on AUTO and posts a notification.
+plan it received last (at most two hours old), then puts the batteries on AUTO and posts a notification. Did the
+dashboard say *niet sturen* last? Then the script stays on trial while the container is away, and commands nothing.
 
 The daily score log and the weekly review move along: as soon as the old script stops delivering its own, the
 container continues the same score log and takes over the review, so the **Week** tab keeps filling. While the old
