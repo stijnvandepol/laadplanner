@@ -242,9 +242,9 @@ if (mode === 'status') {
   } catch (e) {
     return 'Status: container niet bereikbaar (' + e.message + '); het kwartier regelt de terugval';
   }
+  if (changed && typeof changed.sturen === 'boolean') rememberTrial(changed.sturen === false);   // also without commands
   if (!changed || !Array.isArray(changed.opdrachten)) return 'Status ' + now.toISOString().slice(11, 16) + ' UTC | geen wijziging';
   answer = { opdrachten: changed.opdrachten, plan: null, sturen: changed.sturen };   // sturen: false = trial, as in a step
-  if (typeof changed.sturen === 'boolean') rememberTrial(changed.sturen === false);
   source = 'container, gewijzigde sturing';
 } else if (CONTAINER_URL) {
   try {

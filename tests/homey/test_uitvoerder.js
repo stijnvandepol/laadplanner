@@ -313,6 +313,9 @@ const tests = {
     let r = await runLink({ devices: devices(), fetch: ok(changed), nowMs: NOW, args: ['status'] });
     r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
     assert.deepStrictEqual(cardsOf(r), []);
+    r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null, sturen: false }), nowMs: NOW, args: ['status'] });
+    r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
+    assert.deepStrictEqual(cardsOf(r), [], 'also when the status answer held no commands');
   },
   async 'autoMethod native keeps the battery\'s own AUTO'() {
     const batteries = "[{ name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30, autoMethod: 'native' }, { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 }]";
