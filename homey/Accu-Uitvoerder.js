@@ -276,7 +276,7 @@ if (!answer) {
     answer = { opdrachten: BATTERIES.map(b => ({ naam: b.name, actie: 'AUTO', vermogen_w: 0, reden: 'geen plan' })), plan: null };
   }
   // the dashboard's last word was trial: a container that drops away must not make this script live
-  if (global.get('uitvoerder_proef') === true) answer.sturen = false;
+  if (CONTAINER_URL && global.get('uitvoerder_proef') === true) answer.sturen = false;
   if (CONTAINER_URL) report('container niet bereikbaar, ' + (source === 'terugval AUTO' ? "accu's op AUTO (volgen het huis)" : 'verder met het bewaarde plan'));
 }
 

@@ -308,6 +308,10 @@ const tests = {
     r = await runLink({ devices: devices({ net: 3000 }), fetch: down, nowMs: NOW + 15 * 60000, store: r.store });
     assert.ok(cardsOf(r).length > 0, 'and a container that drops away now falls back as before');
   },
+  async 'without a container the remembered trial does not count: the script decides by its own LIVE'() {
+    const r = await runLink({ url: '', devices: devices({ net: 3000 }), fetch: down, nowMs: NOW, store: { uitvoerder_proef: true } });
+    assert.ok(cardsOf(r).length > 0);
+  },
   async 'trial set through a status answer is remembered as well'() {
     const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)], sturen: false };
     let r = await runLink({ devices: devices(), fetch: ok(changed), nowMs: NOW, args: ['status'] });
