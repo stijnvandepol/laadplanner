@@ -143,6 +143,8 @@ Homey script or bridge                               Container
 
 | | |
 |---|---|
+| [Safety](docs/safety.md) | What is guarded and what is not, what happens when something stops, before you go live |
+| [Privacy](docs/privacy.md) | What is stored, what leaves your home, deleting your data |
 | [Questions and answers](docs/faq.md) | Savings, risks, Marstek firmware, other batteries |
 | [Homey script](docs/homey.md) | Script, live, weekly review, overrides |
 | [Devices and the bridge](docs/bridge.md) | Every driver, Homey API, first live run, safety, problems |
@@ -157,4 +159,6 @@ Homey script or bridge                               Container
 Reports from real devices are worth the most. For code see [`CONTRIBUTING.md`](CONTRIBUTING.md). No battery at hand?
 `python tests/tools/fake_home.py` imitates two Marsteks, a CT003 and a HomeWizard P1 meter.
 
-[MIT](LICENSE)
+Questions or a problem: [`SUPPORT.md`](SUPPORT.md). How we talk to each other: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+
+[MIT](LICENSE). Material and services of others: [`NOTICE.md`](NOTICE.md).
